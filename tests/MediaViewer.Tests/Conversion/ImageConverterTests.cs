@@ -228,7 +228,7 @@ public sealed class ImageConverterTests
     // ---- WebP ----
 
     /// <summary>1×1 の可逆 WebP（赤）。WIC で WebP を読めるか確かめるのに使う。</summary>
-    private const string TinyWebP = "UklGRhwAAABXRUJQVlA4TA8AAAAvAAAAAAcQ/Y/+ByKi/wEA";
+    internal const string TinyWebP ="UklGRhwAAABXRUJQVlA4TA8AAAAvAAAAAAcQ/Y/+ByKi/wEA";
 
     /// <summary>
     /// WebP の変換には FFmpeg、変換後の確認（読み戻し）には WIC の WebP デコーダーが要る。

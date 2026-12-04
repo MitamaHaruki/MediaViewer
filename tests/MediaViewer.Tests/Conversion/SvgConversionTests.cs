@@ -157,11 +157,30 @@ public sealed class SvgConversionTests
         Assert.IsTrue(prep.Notices.Any(n => n.Contains("フォント")), string.Join(" / ", prep.Notices));
     }
 
+    /// <summary>
+    /// WebP の変換には FFmpeg、変換後の確認（読み戻し）には WIC の WebP デコーダーが要る。
+    /// Windows Server（GitHub Actions など）には WebP のデコーダーが無いことがあるので、そのときは結論保留にする。
+    /// </summary>
+    private static void RequireWebPSupport()
+    {
+        if (FfmpegTools.Locate() is null) Assert.Inconclusive("FFmpeg が見つかりません");
+        var probe = Path.Combine(s_dir, Guid.NewGuid().ToString("N")[..8] + ".webp");
+        File.WriteAllBytes(probe, System.Convert.FromBase64String(ImageConverterTests.TinyWebP));
+        try
+        {
+            ReadPixels(probe);
+        }
+        catch (Exception e) when (e is SharpGen.Runtime.SharpGenException or InvalidDataException)
+        {
+            Assert.Inconclusive($"この環境の WIC は WebP を読めません（{e.Message}）");
+        }
+    }
+
     [TestMethod]
     public async Task WebPへは可逆圧縮で保存する()
     {
         SvgDocumentTests.RequireSvg();
-        if (FfmpegTools.Locate() is null) Assert.Inconclusive("FFmpeg が見つかりません");
+        RequireWebPSupport();
         var input = SaveSvg(HalfAndHalf);
         var (output, prep) = await Convert(input, ConversionFormat.WebP, 2);
         Assert.IsFalse(prep.Notices.Any(n => n.Contains("非可逆")), "SVG は可逆圧縮で保存する");
