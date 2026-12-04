@@ -8,6 +8,8 @@ public sealed class MediaKindTests
     [TestMethod]
     [DataRow(@"C:\a\photo.JPG", MediaKind.Image)]
     [DataRow(@"C:\a\写真 🎉.webp", MediaKind.Image)]
+    [DataRow(@"C:\a\icon.SVG", MediaKind.Image)]
+    [DataRow(@"C:\a\map.svgz", MediaKind.Image)]
     [DataRow(@"C:\a\movie.MkV", MediaKind.Video)]
     [DataRow(@"C:\a\song.flac", MediaKind.Audio)]
     [DataRow(@"C:\a\notes.txt", MediaKind.Unknown)]

@@ -1,3 +1,4 @@
+using MediaViewer.Core.Media;
 using MediaViewer.Core.Navigation;
 
 namespace MediaViewer.Tests;
@@ -106,6 +107,42 @@ public sealed class FolderNavigatorTests
             Directory.Delete(dir, true);
         }
         Assert.AreEqual(0, FolderNavigator.List(@"Z:\存在しない\フォルダ", NavigationFilter.All).Count);
+    }
+
+    [TestMethod]
+    public void フォルダの対応メディアが1種類だけかを判定する()
+    {
+        Assert.AreEqual(MediaKind.Image, FolderNavigator.UniformKind(["a.png", "b.JPG", "c.svg"]));
+        Assert.AreEqual(MediaKind.Video, FolderNavigator.UniformKind(["a.mp4", "b.mkv"]));
+        Assert.AreEqual(MediaKind.Audio, FolderNavigator.UniformKind(["a.mp3"]));
+        Assert.AreEqual(MediaKind.Unknown, FolderNavigator.UniformKind(["a.png", "b.mp4"]), "混ざっている");
+        Assert.AreEqual(MediaKind.Unknown, FolderNavigator.UniformKind([]), "空");
+    }
+
+    [TestMethod]
+    public void 前後と一緒にフォルダの種類を返し_対応外のファイルは数えない()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "MediaViewerTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            foreach (var f in new[] { "s1.mp3", "s2.flac", "memo.txt", "cover.jpg.bak" })
+            {
+                File.WriteAllBytes(Path.Combine(dir, f), []);
+            }
+            var n = FolderNavigator.FindNeighbors(Path.Combine(dir, "s1.mp3"), NavigationFilter.All);
+            Assert.AreEqual(MediaKind.Audio, n.FolderKind, "音声だけ（対応外のファイルは数えない）");
+            Assert.AreEqual(Path.Combine(dir, "s2.flac"), n.Next);
+
+            File.WriteAllBytes(Path.Combine(dir, "cover.jpg"), []);
+            Assert.AreEqual(MediaKind.Unknown, FolderNavigator.FindNeighbors(Path.Combine(dir, "s1.mp3"), NavigationFilter.All).FolderKind, "画像が混ざった");
+            Assert.AreEqual(MediaKind.Unknown, FolderNavigator.FindNeighbors(Path.Combine(dir, "s1.mp3"), NavigationFilter.Audio).FolderKind,
+                "前後移動の対象を絞っても、フォルダの種類はフォルダ全体で決まる");
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
     }
 
     [TestMethod]

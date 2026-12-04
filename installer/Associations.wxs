@@ -27,6 +27,8 @@
         <RegistryValue Root="HKLM" Key="Software\Classes\.webp\OpenWithProgids" Name="MediaViewer.Image" Type="string" Value="" />
         <RegistryValue Root="HKLM" Key="Software\Classes\.tif\OpenWithProgids" Name="MediaViewer.Image" Type="string" Value="" />
         <RegistryValue Root="HKLM" Key="Software\Classes\.tiff\OpenWithProgids" Name="MediaViewer.Image" Type="string" Value="" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\.svg\OpenWithProgids" Name="MediaViewer.Image" Type="string" Value="" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\.svgz\OpenWithProgids" Name="MediaViewer.Image" Type="string" Value="" />
         <RegistryValue Root="HKLM" Key="Software\HarutamaProject\MediaViewer\Capabilities\FileAssociations" Name=".png" Type="string" Value="MediaViewer.Image" />
         <RegistryValue Root="HKLM" Key="Software\HarutamaProject\MediaViewer\Capabilities\FileAssociations" Name=".jpg" Type="string" Value="MediaViewer.Image" />
         <RegistryValue Root="HKLM" Key="Software\HarutamaProject\MediaViewer\Capabilities\FileAssociations" Name=".jpeg" Type="string" Value="MediaViewer.Image" />
@@ -38,6 +40,8 @@
         <RegistryValue Root="HKLM" Key="Software\HarutamaProject\MediaViewer\Capabilities\FileAssociations" Name=".webp" Type="string" Value="MediaViewer.Image" />
         <RegistryValue Root="HKLM" Key="Software\HarutamaProject\MediaViewer\Capabilities\FileAssociations" Name=".tif" Type="string" Value="MediaViewer.Image" />
         <RegistryValue Root="HKLM" Key="Software\HarutamaProject\MediaViewer\Capabilities\FileAssociations" Name=".tiff" Type="string" Value="MediaViewer.Image" />
+        <RegistryValue Root="HKLM" Key="Software\HarutamaProject\MediaViewer\Capabilities\FileAssociations" Name=".svg" Type="string" Value="MediaViewer.Image" />
+        <RegistryValue Root="HKLM" Key="Software\HarutamaProject\MediaViewer\Capabilities\FileAssociations" Name=".svgz" Type="string" Value="MediaViewer.Image" />
         <RegistryValue Root="HKLM" Key="Software\Classes\Applications\MediaViewer.exe\SupportedTypes" Name=".png" Type="string" Value="" />
         <RegistryValue Root="HKLM" Key="Software\Classes\Applications\MediaViewer.exe\SupportedTypes" Name=".jpg" Type="string" Value="" />
         <RegistryValue Root="HKLM" Key="Software\Classes\Applications\MediaViewer.exe\SupportedTypes" Name=".jpeg" Type="string" Value="" />
@@ -49,6 +53,8 @@
         <RegistryValue Root="HKLM" Key="Software\Classes\Applications\MediaViewer.exe\SupportedTypes" Name=".webp" Type="string" Value="" />
         <RegistryValue Root="HKLM" Key="Software\Classes\Applications\MediaViewer.exe\SupportedTypes" Name=".tif" Type="string" Value="" />
         <RegistryValue Root="HKLM" Key="Software\Classes\Applications\MediaViewer.exe\SupportedTypes" Name=".tiff" Type="string" Value="" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\MediaViewer.exe\SupportedTypes" Name=".svg" Type="string" Value="" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\MediaViewer.exe\SupportedTypes" Name=".svgz" Type="string" Value="" />
       </Component>
 
       <!-- 動画 -->

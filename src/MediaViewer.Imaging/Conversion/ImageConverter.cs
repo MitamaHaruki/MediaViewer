@@ -2,20 +2,22 @@ using MediaViewer.Core.Conversion;
 using MediaViewer.Core.Diagnostics;
 using MediaViewer.Imaging.Color;
 using MediaViewer.Imaging.Decoding;
+using MediaViewer.Imaging.Svg;
 using SharpGen.Runtime;
 using Vortice.WIC;
 using PixelFormat = Vortice.WIC.PixelFormat;
 
 namespace MediaViewer.Imaging.Conversion;
 
-/// <summary>変換前の調査結果。Notices は変換開始前に利用者へ見せる。</summary>
+/// <summary>変換前の調査結果。Notices は変換開始前に利用者へ見せる。SvgScale は SVG を描く倍率（SVG 以外は 1）。</summary>
 public sealed record ImageConversionPreparation(
     string InputPath,
     ConversionFormat Target,
     int OutputWidth,
     int OutputHeight,
     bool HasTransparency,
-    IReadOnlyList<string> Notices);
+    IReadOnlyList<string> Notices,
+    double SvgScale = 1.0);
 
 /// <summary>
 /// 画像の形式変換（仕様 §9.2「画像 → 画像」、§5.2-8）。
@@ -50,8 +52,14 @@ public static partial class ImageConverter
 
     private static bool CanHoldMetadata(ConversionFormat f) => f is ConversionFormat.Png or ConversionFormat.Jpeg or ConversionFormat.Tiff;
 
-    public static ImageConversionPreparation Prepare(string inputPath, ConversionFormat target, CancellationToken cancellationToken)
+    public static ImageConversionPreparation Prepare(string inputPath, ConversionFormat target, CancellationToken cancellationToken) =>
+        Prepare(inputPath, target, svgScale: 1.0, cancellationToken);
+
+    /// <summary>変換の前の調査。svgScale は入力が SVG のときに描く倍率（それ以外では使わない）。</summary>
+    public static ImageConversionPreparation Prepare(string inputPath, ConversionFormat target, double svgScale, CancellationToken cancellationToken)
     {
+        if (SvgDocument.IsSvgPath(inputPath)) return PrepareSvg(inputPath, target, svgScale, cancellationToken);
+
         using var wic = new IWICImagingFactory();
         using var decoder = wic.CreateDecoderFromFileName(inputPath, FileAccess.Read, DecodeOptions.CacheOnDemand);
         using var frame = decoder.GetFrame(0);
@@ -63,16 +71,7 @@ public static partial class ImageConverter
             notices.Add($"複数フレーム（アニメーション・複数ページ、{decoder.FrameCount} フレーム）のうち、最初のフレームだけを変換します。");
 
         var hasTransparency = info.HasAlphaChannel && ScanTransparency(wic, frame, cancellationToken);
-        if (hasTransparency && !CanHoldAlpha(target))
-            notices.Add("この形式は透過を扱えないため、透明な部分を白で塗りつぶします（元に戻せない変更です）。");
-        if (hasTransparency && target == ConversionFormat.Gif)
-            notices.Add("GIF は半透明を表現できないため、各画素を透明か不透明のどちらかにします。");
-        if (target == ConversionFormat.Gif)
-            notices.Add("GIF は 256 色までのため、色数を減らします（色の段差が出る場合があります）。");
-        if (target == ConversionFormat.Jpeg)
-            notices.Add("JPEG は非可逆圧縮のため、画質がわずかに劣化します（品質 92 で保存）。");
-        if (target == ConversionFormat.WebP && !IsLosslessSource(inputPath))
-            notices.Add("WebP の非可逆圧縮（品質 90）で保存するため、画質がわずかに劣化します。");
+        AddFormatNotices(notices, target, hasTransparency, IsLosslessSource(inputPath));
 
         if (info.IsCmyk && target is not (ConversionFormat.Jpeg or ConversionFormat.Tiff))
             notices.Add(CanHoldIcc(target)
@@ -92,6 +91,21 @@ public static partial class ImageConverter
         if (target == ConversionFormat.WebP && Math.Max(w, h) > WebPMaxDimension)
             throw new NotSupportedException($"WebP は {WebPMaxDimension} ピクセルを超える画像を保存できません。");
         return new ImageConversionPreparation(inputPath, target, w, h, hasTransparency, notices);
+    }
+
+    /// <summary>保存先の形式による通知（透過・色数・非可逆圧縮）。</summary>
+    private static void AddFormatNotices(List<string> notices, ConversionFormat target, bool hasTransparency, bool losslessSource)
+    {
+        if (hasTransparency && !CanHoldAlpha(target))
+            notices.Add("この形式は透過を扱えないため、透明な部分を白で塗りつぶします（元に戻せない変更です）。");
+        if (hasTransparency && target == ConversionFormat.Gif)
+            notices.Add("GIF は半透明を表現できないため、各画素を透明か不透明のどちらかにします。");
+        if (target == ConversionFormat.Gif)
+            notices.Add("GIF は 256 色までのため、色数を減らします（色の段差が出る場合があります）。");
+        if (target == ConversionFormat.Jpeg)
+            notices.Add("JPEG は非可逆圧縮のため、画質がわずかに劣化します（品質 92 で保存）。");
+        if (target == ConversionFormat.WebP && !losslessSource)
+            notices.Add("WebP の非可逆圧縮（品質 90）で保存するため、画質がわずかに劣化します。");
     }
 
     public static async Task ExecuteAsync(ImageConversionPreparation prep, string outputPath, bool overwrite, FfmpegTools? tools,
@@ -208,7 +222,7 @@ public static partial class ImageConverter
         return false;
     }
 
-    private static bool IsLosslessSource(string path) => ConversionFormats.FromPath(path) is
+    private static bool IsLosslessSource(string path) => SvgDocument.IsSvgPath(path) || ConversionFormats.FromPath(path) is
         ConversionFormat.Png or ConversionFormat.Bmp or ConversionFormat.Gif or ConversionFormat.Tiff;
 
     /// <summary>出力に埋め込むべき ICC（sRGB 相当なら null）。</summary>
@@ -296,82 +310,111 @@ public static partial class ImageConverter
     private static void EncodeWithWic(ImageConversionPreparation prep, string path, IProgress<double>? progress, CancellationToken cancellationToken)
     {
         using var wic = new IWICImagingFactory();
+        if (SvgDocument.IsSvgPath(prep.InputPath))
+        {
+            var svgOwned = new List<IDisposable>();
+            try
+            {
+                var (svgSource, transparent) = RenderSvgSource(wic, prep, svgOwned, cancellationToken);
+                progress?.Report(0.4);
+                WriteWithWic(wic, prep, path, svgSource, icc: null, keepCmyk: false, high: false, transparent,
+                    metadataFrom: null, svgOwned, progress, 0.4, cancellationToken);
+            }
+            finally
+            {
+                for (var i = svgOwned.Count - 1; i >= 0; i--) svgOwned[i].Dispose();
+            }
+            return;
+        }
+
         using var decoder = wic.CreateDecoderFromFileName(prep.InputPath, FileAccess.Read, DecodeOptions.CacheOnDemand);
         using var frame = decoder.GetFrame(0);
         var info = Inspect(wic, decoder, frame, prep.InputPath);
         var (source, icc, keepCmyk, owned) = BuildSource(wic, frame, info, prep.Target);
         try
         {
-            var target = prep.Target;
-            var high = info.IsHighBitDepth && CanHoldHighBitDepth(target) && !keepCmyk;
-            var alpha = prep.HasTransparency && CanHoldAlpha(target);
-            if (prep.HasTransparency && !CanHoldAlpha(target))
-            {
-                source = CompositeOnWhite(wic, source, owned, cancellationToken);
-            }
-            var format = keepCmyk
-                ? PixelFormat.Format32bppCMYK
-                : target switch
-                {
-                    ConversionFormat.Gif => PixelFormat.Format8bppIndexed,
-                    ConversionFormat.Png or ConversionFormat.Tiff => high
-                        ? (alpha ? PixelFormat.Format64bppRGBA : PixelFormat.Format48bppRGB)
-                        : (alpha ? PixelFormat.Format32bppBGRA : PixelFormat.Format24bppBGR),
-                    _ => PixelFormat.Format24bppBGR,
-                };
-
-            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            using var encoder = wic.CreateEncoder(Container(target), stream, BitmapEncoderCacheOption.NoCache);
-            using var frameEncode = encoder.CreateNewFrame(out var props);
-            if (target == ConversionFormat.Jpeg) props.Set("ImageQuality", JpegQuality);
-            if (target == ConversionFormat.Tiff) props.Set("TiffCompressionMethod", (byte)4); // LZW（可逆）
-            frameEncode.Initialize(props);
-            props.Dispose();
-            frameEncode.SetSize((uint)prep.OutputWidth, (uint)prep.OutputHeight);
-            var actual = format;
-            frameEncode.SetPixelFormat(ref actual);
-
-            IWICPalette? palette = null;
-            if (actual == PixelFormat.Format8bppIndexed)
-            {
-                palette = wic.CreatePalette();
-                owned.Add(palette);
-                using var forPalette = wic.CreateFormatConverter();
-                forPalette.Initialize(source, PixelFormat.Format32bppBGRA, BitmapDitherType.None, null, 0, BitmapPaletteType.Custom);
-                palette.InitializeFromBitmap(forPalette, 256, alpha);
-                frameEncode.SetPalette(palette);
-            }
-            if (icc is not null)
-            {
-                using var cc = wic.CreateColorContext();
-                cc.InitializeFromMemory(icc, (uint)icc.Length).CheckError();
-                frameEncode.SetColorContexts([cc]);
-            }
-
-            using var converter = wic.CreateFormatConverter();
-            converter.Initialize(source, actual, palette is null ? BitmapDitherType.None : BitmapDitherType.ErrorDiffusion,
-                palette, alpha ? 50.0 : 0.0, palette is null ? BitmapPaletteType.Custom : BitmapPaletteType.Custom);
-
-            if (CanHoldMetadata(target)) CopyMetadata(frame, frameEncode);
-
-            // 帯ごとに書き込み、進捗の報告と中断を可能にする
-            var bytesPerRow = Math.Max(1, prep.OutputWidth * 8);
-            var rows = Math.Clamp(StripBytes / bytesPerRow, 1, prep.OutputHeight);
-            for (var y = 0; y < prep.OutputHeight; y += rows)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var n = Math.Min(rows, prep.OutputHeight - y);
-                frameEncode.WriteSource(converter, new Vortice.Mathematics.RectI(0, y, prep.OutputWidth, n)).CheckError();
-                progress?.Report((y + n) / (double)prep.OutputHeight * 0.95);
-            }
-            frameEncode.Commit();
-            encoder.Commit();
-            progress?.Report(1.0);
+            var high = info.IsHighBitDepth && CanHoldHighBitDepth(prep.Target) && !keepCmyk;
+            WriteWithWic(wic, prep, path, source, icc, keepCmyk, high, prep.HasTransparency, frame, owned, progress, 0, cancellationToken);
         }
         finally
         {
             for (var i = owned.Count - 1; i >= 0; i--) owned[i].Dispose();
         }
+    }
+
+    /// <summary>
+    /// 画素 source を WIC で書き出す。transparent は source に透過があるか（保存先が透過を扱えなければ白で合成する）。
+    /// metadataFrom があれば撮影日時などを引き継ぐ。進捗は progressStart から 0.95 までを書き込みに使う。
+    /// 作った WIC のオブジェクトは owned に加える（呼び出し側で破棄する）。
+    /// </summary>
+    private static void WriteWithWic(IWICImagingFactory wic, ImageConversionPreparation prep, string path, IWICBitmapSource source,
+        byte[]? icc, bool keepCmyk, bool high, bool transparent, IWICBitmapFrameDecode? metadataFrom, List<IDisposable> owned,
+        IProgress<double>? progress, double progressStart, CancellationToken cancellationToken)
+    {
+        var target = prep.Target;
+        var alpha = transparent && CanHoldAlpha(target);
+        if (transparent && !CanHoldAlpha(target))
+        {
+            source = CompositeOnWhite(wic, source, owned, cancellationToken);
+        }
+        var format = keepCmyk
+            ? PixelFormat.Format32bppCMYK
+            : target switch
+            {
+                ConversionFormat.Gif => PixelFormat.Format8bppIndexed,
+                ConversionFormat.Png or ConversionFormat.Tiff => high
+                    ? (alpha ? PixelFormat.Format64bppRGBA : PixelFormat.Format48bppRGB)
+                    : (alpha ? PixelFormat.Format32bppBGRA : PixelFormat.Format24bppBGR),
+                _ => PixelFormat.Format24bppBGR,
+            };
+
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var encoder = wic.CreateEncoder(Container(target), stream, BitmapEncoderCacheOption.NoCache);
+        using var frameEncode = encoder.CreateNewFrame(out var props);
+        if (target == ConversionFormat.Jpeg) props.Set("ImageQuality", JpegQuality);
+        if (target == ConversionFormat.Tiff) props.Set("TiffCompressionMethod", (byte)4); // LZW（可逆）
+        frameEncode.Initialize(props);
+        props.Dispose();
+        frameEncode.SetSize((uint)prep.OutputWidth, (uint)prep.OutputHeight);
+        var actual = format;
+        frameEncode.SetPixelFormat(ref actual);
+
+        IWICPalette? palette = null;
+        if (actual == PixelFormat.Format8bppIndexed)
+        {
+            palette = wic.CreatePalette();
+            owned.Add(palette);
+            using var forPalette = wic.CreateFormatConverter();
+            forPalette.Initialize(source, PixelFormat.Format32bppBGRA, BitmapDitherType.None, null, 0, BitmapPaletteType.Custom);
+            palette.InitializeFromBitmap(forPalette, 256, alpha);
+            frameEncode.SetPalette(palette);
+        }
+        if (icc is not null)
+        {
+            using var cc = wic.CreateColorContext();
+            cc.InitializeFromMemory(icc, (uint)icc.Length).CheckError();
+            frameEncode.SetColorContexts([cc]);
+        }
+
+        using var converter = wic.CreateFormatConverter();
+        converter.Initialize(source, actual, palette is null ? BitmapDitherType.None : BitmapDitherType.ErrorDiffusion,
+            palette, alpha ? 50.0 : 0.0, palette is null ? BitmapPaletteType.Custom : BitmapPaletteType.Custom);
+
+        if (metadataFrom is not null && CanHoldMetadata(target)) CopyMetadata(metadataFrom, frameEncode);
+
+        // 帯ごとに書き込み、進捗の報告と中断を可能にする
+        var bytesPerRow = Math.Max(1, prep.OutputWidth * 8);
+        var rows = Math.Clamp(StripBytes / bytesPerRow, 1, prep.OutputHeight);
+        for (var y = 0; y < prep.OutputHeight; y += rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var n = Math.Min(rows, prep.OutputHeight - y);
+            frameEncode.WriteSource(converter, new Vortice.Mathematics.RectI(0, y, prep.OutputWidth, n)).CheckError();
+            progress?.Report(progressStart + (y + n) / (double)prep.OutputHeight * (0.95 - progressStart));
+        }
+        frameEncode.Commit();
+        encoder.Commit();
+        progress?.Report(1.0);
     }
 
     private static Guid Container(ConversionFormat f) => f switch
@@ -444,22 +487,39 @@ public static partial class ImageConverter
 
     private static async Task EncodeWebPAsync(ImageConversionPreparation prep, string path, FfmpegTools tools, IProgress<double>? progress, CancellationToken cancellationToken)
     {
-        var (pixels, icc) = await Task.Run(() =>
+        var (pixels, icc, transparent) = await Task.Run(() =>
         {
             using var wic = new IWICImagingFactory();
-            using var decoder = wic.CreateDecoderFromFileName(prep.InputPath, FileAccess.Read, DecodeOptions.CacheOnDemand);
-            using var frame = decoder.GetFrame(0);
-            var info = Inspect(wic, decoder, frame, prep.InputPath);
-            var (source, outIcc, _, owned) = BuildSource(wic, frame, info, prep.Target);
+            var owned = new List<IDisposable>();
             try
             {
+                IWICBitmapSource source;
+                byte[]? outIcc;
+                bool hasTransparency;
+                if (SvgDocument.IsSvgPath(prep.InputPath))
+                {
+                    // SVG：描いた画素で透過の有無を決める（調査のときは小さく描いた見積もり）
+                    (source, hasTransparency) = RenderSvgSource(wic, prep, owned, cancellationToken);
+                    outIcc = null;
+                }
+                else
+                {
+                    var decoder = wic.CreateDecoderFromFileName(prep.InputPath, FileAccess.Read, DecodeOptions.CacheOnDemand);
+                    owned.Add(decoder);
+                    var frame = decoder.GetFrame(0);
+                    owned.Add(frame);
+                    var info = Inspect(wic, decoder, frame, prep.InputPath);
+                    (source, outIcc, _, var built) = BuildSource(wic, frame, info, prep.Target);
+                    owned.AddRange(built);
+                    hasTransparency = prep.HasTransparency;
+                }
                 using var converter = wic.CreateFormatConverter();
-                converter.Initialize(source, prep.HasTransparency ? PixelFormat.Format32bppBGRA : PixelFormat.Format24bppBGR,
+                converter.Initialize(source, hasTransparency ? PixelFormat.Format32bppBGRA : PixelFormat.Format24bppBGR,
                     BitmapDitherType.None, null, 0, BitmapPaletteType.Custom);
-                var stride = prep.OutputWidth * (prep.HasTransparency ? 4 : 3);
+                var stride = prep.OutputWidth * (hasTransparency ? 4 : 3);
                 var buffer = new byte[(long)stride * prep.OutputHeight];
                 converter.CopyPixels((uint)stride, buffer);
-                return (buffer, outIcc);
+                return (buffer, outIcc, hasTransparency);
             }
             finally
             {
@@ -471,7 +531,7 @@ public static partial class ImageConverter
         var args = new List<string>
         {
             "-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-n",
-            "-f", "rawvideo", "-pix_fmt", prep.HasTransparency ? "bgra" : "bgr24", "-s", $"{prep.OutputWidth}x{prep.OutputHeight}", "-i", "pipe:0",
+            "-f", "rawvideo", "-pix_fmt", transparent ? "bgra" : "bgr24", "-s", $"{prep.OutputWidth}x{prep.OutputHeight}", "-i", "pipe:0",
             "-frames:v", "1", "-c:v", "libwebp",
         };
         args.AddRange(IsLosslessSource(prep.InputPath)
@@ -486,7 +546,7 @@ public static partial class ImageConverter
         if (icc is not null)
         {
             var webp = await File.ReadAllBytesAsync(path, cancellationToken);
-            await File.WriteAllBytesAsync(path, WebPContainer.AddIccProfile(webp, icc, prep.OutputWidth, prep.OutputHeight, prep.HasTransparency), cancellationToken);
+            await File.WriteAllBytesAsync(path, WebPContainer.AddIccProfile(webp, icc, prep.OutputWidth, prep.OutputHeight, transparent), cancellationToken);
         }
         progress?.Report(1.0);
     }

@@ -29,13 +29,21 @@
             </Grid>
         </StackPanel>
 
-        <!-- 出力形式 -->
-        <ComboBox x:Name="FormatBox"
-                  Grid.Row="1"
-                  Header="出力形式"
-                  MinWidth="220"
-                  SelectionChanged="OnFormatChanged"
-                  AutomationProperties.Name="出力形式" />
+        <!-- 出力形式と、SVG のときだけ描く大きさ（倍率） -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="16">
+            <ComboBox x:Name="FormatBox"
+                      Header="出力形式"
+                      MinWidth="220"
+                      SelectionChanged="OnFormatChanged"
+                      AutomationProperties.Name="出力形式" />
+            <ComboBox x:Name="ScaleBox"
+                      Header="大きさ（SVG の倍率）"
+                      MinWidth="220"
+                      Visibility="Collapsed"
+                      SelectionChanged="OnScaleChanged"
+                      ToolTipService.ToolTip="SVG を何倍の大きさの画像として描くか。拡大しても粗くなりません。"
+                      AutomationProperties.Name="SVG の倍率" />
+        </StackPanel>
 
         <!-- 保存先 -->
         <StackPanel Grid.Row="2" Spacing="6">

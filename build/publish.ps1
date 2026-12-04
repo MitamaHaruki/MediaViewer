@@ -42,5 +42,12 @@ Remove-Item $updaterOut -Recurse -Force
 # 変換用の FFmpeg
 Copy-Item $FfmpegDir (Join-Path $Output 'ffmpeg') -Recurse
 
+# SVG の描画部品（mvsvg.dll とライセンス表記）は、アプリの発行で tools/resvg-dl/bin から複写される。無ければ止める
+foreach ($name in 'mvsvg.dll', 'THIRD-PARTY-NOTICES-SVG.txt') {
+    if (-not (Test-Path (Join-Path $Output $name))) {
+        throw "$name が発行先にありません。先に build/resvg/build.ps1 を実行してください。"
+    }
+}
+
 $size = (Get-ChildItem $Output -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("発行しました：{0}（{1:N1} MB）" -f $Output, ($size / 1MB))

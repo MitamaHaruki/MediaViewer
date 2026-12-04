@@ -17,4 +17,20 @@
     <ProjectReference Include="..\MediaViewer.Core\MediaViewer.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="MediaViewer.Tests" />
+  </ItemGroup>
+
+  <!--
+    SVG の描画用 DLL（mvsvg.dll）とそのライセンス表記。build/resvg/build.ps1 で作り、tools/resvg-dl/bin に置く（Git の対象外）。
+    このプロジェクトを参照するアプリ・試験の出力先へ複写する。無い場合も、SVG 以外の機能はビルド・実行できる。
+  -->
+  <PropertyGroup>
+    <MvsvgDir Condition="'$(MvsvgDir)' == ''">$(MSBuildThisFileDirectory)..\..\tools\resvg-dl\bin\</MvsvgDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(MvsvgDir)mvsvg.dll" Link="mvsvg.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" Condition="Exists('$(MvsvgDir)mvsvg.dll')" />
+    <None Include="$(MvsvgDir)THIRD-PARTY-NOTICES-SVG.txt" Link="THIRD-PARTY-NOTICES-SVG.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" Condition="Exists('$(MvsvgDir)THIRD-PARTY-NOTICES-SVG.txt')" />
+  </ItemGroup>
+
 </Project>

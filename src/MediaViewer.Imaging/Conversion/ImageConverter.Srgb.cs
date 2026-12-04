@@ -21,6 +21,9 @@ public static partial class ImageConverter
     /// </summary>
     public static SrgbBitmap RenderSrgb(string path, int maxDimension, CancellationToken cancellationToken)
     {
+        // SVG は長辺が maxDimension になるよう描く（拡大しても粗くならないため、小さな SVG も拡大する）
+        if (Svg.SvgDocument.IsSvgPath(path)) return RenderSvgSrgb(path, maxDimension, cancellationToken);
+
         using var wic = new IWICImagingFactory();
         using var decoder = wic.CreateDecoderFromFileName(path, FileAccess.Read, DecodeOptions.CacheOnDemand);
         using var frame = decoder.GetFrame(0);

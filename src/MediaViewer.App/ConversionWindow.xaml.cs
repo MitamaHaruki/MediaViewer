@@ -4,6 +4,7 @@ using MediaViewer.Core.Conversion;
 using MediaViewer.Core.Diagnostics;
 using MediaViewer.Core.Media;
 using MediaViewer.Imaging.Conversion;
+using MediaViewer.Imaging.Svg;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -82,9 +83,64 @@ public sealed partial class ConversionWindow : Window
             FormatBox.ItemsSource = null;
             return;
         }
+        if (!await SetupScaleBoxAsync(path) || path != _input) return;
         _targets = ConversionFormats.TargetsFor(_kind, path);
         FormatBox.ItemsSource = _targets.Select(t => $"{t.DisplayName()}（{t.Extension()}）").ToList();
         FormatBox.SelectedIndex = Math.Max(0, _targets.ToList().IndexOf(DefaultTarget(_kind, path)));
+    }
+
+    private bool _updatingScale;
+
+    /// <summary>
+    /// SVG なら倍率の選択欄（1・2・4・8 倍と、その出力の大きさ）を出し、それ以外なら隠す（仕様決定事項 D22）。
+    /// SVG を読めなければ理由を表示して false。
+    /// </summary>
+    private async Task<bool> SetupScaleBoxAsync(string path)
+    {
+        _updatingScale = true;
+        try
+        {
+            ScaleBox.ItemsSource = null;
+            ScaleBox.Visibility = Visibility.Collapsed;
+            if (!SvgDocument.IsSvgPath(path)) return true;
+            IReadOnlyList<(int Width, int Height)> sizes;
+            try
+            {
+                sizes = await Task.Run(() => ImageConverter.SvgOutputSizes(path, CancellationToken.None));
+            }
+            catch (Exception ex)
+            {
+                if (path != _input) return false;
+                AppLog.Warn("SVG を読めませんでした", ex);
+                AnalyzingText.Visibility = Visibility.Collapsed;
+                StatusText.Text = Describe(ex);
+                FormatBox.ItemsSource = null;
+                return false;
+            }
+            if (path != _input) return false;
+            ScaleBox.ItemsSource = ImageConverter.SvgScales
+                .Select((s, i) => $"{s:0.##} 倍（{sizes[i].Width:N0}×{sizes[i].Height:N0}）")
+                .ToList();
+            ScaleBox.SelectedIndex = 0;
+            ScaleBox.Visibility = Visibility.Visible;
+            return true;
+        }
+        finally
+        {
+            _updatingScale = false;
+        }
+    }
+
+    /// <summary>選んだ SVG の倍率（SVG 以外は 1）。</summary>
+    private double SelectedSvgScale =>
+        ScaleBox.Visibility == Visibility.Visible && ScaleBox.SelectedIndex >= 0 && ScaleBox.SelectedIndex < ImageConverter.SvgScales.Count
+            ? ImageConverter.SvgScales[ScaleBox.SelectedIndex]
+            : 1.0;
+
+    private async void OnScaleChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingScale || _input is null || SelectedTarget is not { } target) return;
+        await PrepareAsync(_input, target);
     }
 
     /// <summary>よく使う出力形式を最初に選んでおく。</summary>
@@ -146,7 +202,8 @@ public sealed partial class ConversionWindow : Window
             bool lossless;
             if (_kind == MediaKind.Image)
             {
-                var prep = await Task.Run(() => ImageConverter.Prepare(input, target, cts.Token), cts.Token);
+                var svgScale = SelectedSvgScale;
+                var prep = await Task.Run(() => ImageConverter.Prepare(input, target, svgScale, cts.Token), cts.Token);
                 _preparation = prep;
                 notices = prep.Notices;
                 lossless = notices.Count == 0;
@@ -263,7 +320,7 @@ public sealed partial class ConversionWindow : Window
     private static string Describe(Exception ex) => ex switch
     {
         FfmpegException f => f.Message + "（詳細はログに記録しました）",
-        NotSupportedException or InvalidOperationException or InvalidDataException => ex.Message,
+        NotSupportedException or InvalidOperationException or InvalidDataException or SvgException => ex.Message,
         UnauthorizedAccessException => "保存先に書き込む権限がありません。",
         IOException io => $"ファイルの読み書きに失敗しました：{io.Message}",
         SharpGen.Runtime.SharpGenException => "画像を読み書きできませんでした。対応していない形式か、ファイルが壊れている可能性があります。",
@@ -293,7 +350,7 @@ public sealed partial class ConversionWindow : Window
         StartButton.Visibility = converting ? Visibility.Collapsed : Visibility.Visible;
         CancelButton.Visibility = converting ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.IsEnabled = true;
-        FormatBox.IsEnabled = BrowseInputButton.IsEnabled = BrowseFolderButton.IsEnabled = !converting;
+        FormatBox.IsEnabled = ScaleBox.IsEnabled = BrowseInputButton.IsEnabled = BrowseFolderButton.IsEnabled = !converting;
         FolderBox.IsEnabled = FileNameBox.IsEnabled = !converting;
     }
 

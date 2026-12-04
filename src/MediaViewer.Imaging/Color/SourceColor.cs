@@ -35,6 +35,9 @@ public enum SourceColorKind
 
     /// <summary>ICC が不正・未対応のため sRGB にフォールバックした（仕様 §5.2-6）。</summary>
     InvalidIccFallbackSrgb,
+
+    /// <summary>SVG（色は sRGB と決まっている）。</summary>
+    Svg,
 }
 
 /// <summary>
@@ -62,6 +65,7 @@ public sealed record SourceColor(SourceColorKind Kind, byte[]? IccProfile, strin
         SourceColorKind.PngGamma => "PNG gAMA/cHRM",
         SourceColorKind.HdrPq => "HDR（PQ / BT.2020）",
         SourceColorKind.InvalidIccFallbackSrgb => "ICC不正→sRGB",
+        SourceColorKind.Svg => "SVG（sRGB）",
         _ => "sRGB（指定なし）",
     };
 

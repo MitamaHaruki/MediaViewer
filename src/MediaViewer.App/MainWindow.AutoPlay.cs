@@ -8,9 +8,10 @@ using Microsoft.UI.Xaml.Controls;
 namespace MediaViewer.App;
 
 /// <summary>
-/// スライドショー（画像のみ）と連続再生（動画のみ・音声のみ）（仕様決定事項 D14）。
-/// 前後移動の対象が「画像のみ」ならスライドショー、「動画のみ」「音声のみ」なら連続再生として動き、
-/// 「すべて」のときは使えない。最後のファイルまで進んだら、リピートが ON なら先頭へ戻り、OFF なら止まる。
+/// スライドショー（画像のみ）と連続再生（動画のみ・音声のみ）（仕様決定事項 D14・D23）。
+/// 前後移動の対象が「画像のみ」ならスライドショー、「動画のみ」「音声のみ」なら連続再生として動く。
+/// 「すべて」のときは、フォルダの対応メディアが1種類だけ（画像だけ・動画だけ・音声だけ）なら、その種類で動き、
+/// 種類が混ざっていれば使えない。最後のファイルまで進んだら、リピートが ON なら先頭へ戻り、OFF なら止まる。
 /// 連続再生中のリピートは「一覧の繰り返し」になり、1つのファイルの繰り返しはしない。
 /// </summary>
 public sealed partial class MainWindow
@@ -26,8 +27,33 @@ public sealed partial class MainWindow
     private DispatcherQueueTimer? _slideTimer;
     private TimeSpan _slideInterval = TimeSpan.FromSeconds(5);
 
-    /// <summary>今の前後移動の対象で使える自動送りの種類。</summary>
-    private AutoPlayMode AvailableAutoPlay => _filter switch
+    /// <summary>
+    /// 実行中の自動送りで進む対象。始めたときに決め、止めるまで変えない
+    /// （「すべて」で始めた後にフォルダへ別の種類のファイルが増えても、同じ種類だけを進む）。
+    /// </summary>
+    private NavigationFilter _autoPlayFilter = NavigationFilter.All;
+
+    /// <summary>
+    /// 今始めるとしたら自動送りで進む対象：前後移動の対象。それが「すべて」なら、
+    /// フォルダの対応メディアが1種類だけのときはその種類（D23）、混ざっていれば「すべて」（自動送りは使えない）。
+    /// </summary>
+    private NavigationFilter AutoPlayFilterCandidate => _filter != NavigationFilter.All
+        ? _filter
+        : _neighbors.FolderKind switch
+        {
+            MediaKind.Image => NavigationFilter.Images,
+            MediaKind.Video => NavigationFilter.Videos,
+            MediaKind.Audio => NavigationFilter.Audio,
+            _ => NavigationFilter.All,
+        };
+
+    /// <summary>自動送りの対象（実行中はその対象、止まっていれば今始めるとしたらの対象）。</summary>
+    private NavigationFilter AutoPlayFilter => _autoPlay ? _autoPlayFilter : AutoPlayFilterCandidate;
+
+    /// <summary>今使える（実行中ならその）自動送りの種類。</summary>
+    private AutoPlayMode AvailableAutoPlay => ModeFor(AutoPlayFilter);
+
+    private static AutoPlayMode ModeFor(NavigationFilter filter) => filter switch
     {
         NavigationFilter.Images => AutoPlayMode.Slideshow,
         NavigationFilter.Videos or NavigationFilter.Audio => AutoPlayMode.Continuous,
@@ -52,13 +78,15 @@ public sealed partial class MainWindow
 
     private void SetAutoPlay(bool on)
     {
-        var mode = AvailableAutoPlay;
+        var filter = AutoPlayFilter;
+        var mode = ModeFor(filter);
         if (mode == AutoPlayMode.None) on = false;
         if (_autoPlay == on)
         {
             UpdateAutoPlayUi();
             return;
         }
+        _autoPlayFilter = on ? filter : NavigationFilter.All;
         _autoPlay = on;
         ApplyRepeatToPlayback();
         _slideTimer?.Stop();
@@ -68,7 +96,7 @@ public sealed partial class MainWindow
 
         // 表示中のファイルが対象外（例：連続再生なのに画像を表示中）なら、すぐ次の対象へ進む
         var current = MediaKinds.FromPath(_currentPath ?? "");
-        if (_currentPath is null || !FolderNavigator.Matches(_filter, current))
+        if (_currentPath is null || !FolderNavigator.Matches(_autoPlayFilter, current))
         {
             AdvanceAutoPlay();
             return;
@@ -104,14 +132,14 @@ public sealed partial class MainWindow
     {
         if (!_autoPlay) return;
         var path = _currentPath;
-        var filter = _filter;
+        var filter = _autoPlayFilter;
         string? target = null;
         if (path is not null)
         {
             var neighbors = await Task.Run(() => FolderNavigator.FindNeighbors(path, filter));
-            if (!_autoPlay || path != _currentPath || filter != _filter) return;
-            _neighbors = neighbors;
-            UpdateNavigationButtons();
+            if (!_autoPlay || path != _currentPath || filter != _autoPlayFilter) return;
+            // 前後移動の対象と同じ絞り込みで求めた結果なら、前へ・次へのボタンにも反映する
+            if (filter == _filter) SetNeighbors(neighbors);
             target = neighbors.Next;
             if (target is null && _isRepeat)
             {
@@ -176,6 +204,7 @@ public sealed partial class MainWindow
         if (_autoPlay)
         {
             _autoPlay = false;
+            _autoPlayFilter = NavigationFilter.All;
             _slideTimer?.Stop();
         }
         ApplyRepeatToPlayback();
@@ -191,7 +220,7 @@ public sealed partial class MainWindow
         AutoPlayIcon.Glyph = mode == AutoPlayMode.Continuous ? "" : "";
         MenuAutoPlay.Text = text;
         ToolTipService.SetToolTip(AutoPlayButton, mode == AutoPlayMode.None
-            ? "スライドショー・連続再生（前後移動の対象を「画像のみ」「動画のみ」「音声のみ」にすると使えます）"
+            ? "スライドショー・連続再生（フォルダが画像だけ・動画だけ・音声だけのとき、または前後移動の対象を「画像のみ」「動画のみ」「音声のみ」にすると使えます）"
             : $"{text} (F5)");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AutoPlayButton, text);
     }

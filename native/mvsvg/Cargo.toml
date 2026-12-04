@@ -1,0 +1,28 @@
+# メディアビューワーの SVG 描画用 DLL（mvsvg.dll）。
+# resvg（MIT / Apache-2.0）の上に、アプリから使う最小限の入口だけを用意する。
+# - 描画中の異常（panic）はすべて受け止めて、エラーの番号で返す（アプリを道連れに落とさない）
+# - SVG から読む外部の画像は、SVG と同じフォルダからの相対的な場所だけにする（ネットワーク上の場所は読まない）
+# 作り方は build/resvg/build.ps1 を参照。resvg の元のプログラムは tools/resvg-dl/src に展開する（Git の対象外）。
+[package]
+name = "mvsvg"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "mvsvg"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+resvg = { path = "../../tools/resvg-dl/src/resvg-0.50.0/crates/resvg", default-features = false, features = ["svgz", "text", "system-fonts", "memmap-fonts", "raster-images"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+debug = false
+# panic を受け止めるため、巻き戻し（unwind）を使う
+panic = "unwind"

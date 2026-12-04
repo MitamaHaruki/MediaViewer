@@ -6,6 +6,7 @@ using Vortice.Direct2D1;
 using Vortice.DXGI;
 using Vortice.Mathematics;
 using AlphaMode = Vortice.DXGI.AlphaMode;
+using RawRectF = Vortice.RawRectF;
 
 namespace MediaViewer.Imaging.Rendering;
 
@@ -33,8 +34,17 @@ public sealed class ContentRenderer : IDisposable
     private ID2D1Image? _source;
     private SourceColor _sourceColor = SourceColor.Srgb;
     private Matrix3x2 _upright = Matrix3x2.Identity;
+    private float _uprightScale = 1f;
+    private bool _isVector;
     private ColorPipeline? _pipeline;
     private DisplayColorInfo _display = DisplayColorInfo.FallbackSrgb;
+
+    // SVG の拡大時：見えている範囲を画面の解像度で描き直した画像（詳細）を、土台の画像の上に重ねる
+    private ID2D1Image? _detail;
+    private Matrix3x2 _detailToContent = Matrix3x2.Identity;
+    private float _detailScale = 1f;
+    private RawRectF _detailValid;
+    private ColorPipeline? _detailPipeline;
 
     private Matrix3x2 _view = Matrix3x2.Identity;
     private float _viewScale = 1f;
@@ -139,16 +149,39 @@ public sealed class ContentRenderer : IDisposable
 
     /// <summary>
     /// 表示するコンテンツを設定する。source の所有権は呼び出し側に残る（このクラスは破棄しない）。
-    /// upright は元のピクセル座標 → 正しい向きの座標 の変換（EXIF回転・動画の回転）。
+    /// upright は元のピクセル座標 → 正しい向きの座標 の変換（EXIF回転・動画の回転、SVG では土台の縮尺）。
+    /// isVector は SVG のとき true：拡大しても画素を四角く見せる補間（最近傍）にせず、なめらかに補間する。
+    /// 詳細の画像（<see cref="SetDetail"/>）は外れる。
     /// </summary>
-    public void SetContent(ID2D1Image? source, SourceColor color, Matrix3x2 upright)
+    public void SetContent(ID2D1Image? source, SourceColor color, Matrix3x2 upright, bool isVector = false)
     {
         lock (_gate)
         {
             _source = source;
             _sourceColor = color;
             _upright = upright;
+            _uprightScale = MatrixScale(upright);
+            _isVector = isVector;
+            _detail = null;
             RebuildPipeline();
+            InvalidateFadeTarget();
+        }
+    }
+
+    /// <summary>
+    /// SVG の詳細の画像を設定する（null で外す）。detail の所有権は呼び出し側に残る。
+    /// detailToContent は詳細の画像のピクセル座標 → 表示上の座標 の変換（拡大・平行移動のみ）、
+    /// valid は詳細の画像のうち正しく描けている範囲（ピクセル座標）。範囲の外は土台の画像を描く。
+    /// </summary>
+    public void SetDetail(ID2D1Image? detail, Matrix3x2 detailToContent, RawRectF valid)
+    {
+        lock (_gate)
+        {
+            _detail = detail;
+            _detailToContent = detailToContent;
+            _detailScale = MatrixScale(detailToContent);
+            _detailValid = valid;
+            RebuildDetailPipeline();
             InvalidateFadeTarget();
         }
     }
@@ -241,9 +274,7 @@ public sealed class ContentRenderer : IDisposable
         }
         else if (_pipeline is not null)
         {
-            _ctx.Transform = _upright * _view;
-            _ctx.DrawImage(_pipeline.Output, null, null, ChooseInterpolation(_viewScale), CompositeMode.SourceOver);
-            _ctx.Transform = Matrix3x2.Identity;
+            DrawContent(_pipeline);
         }
         if (includeFade && _fadeFrom is not null && _fadeFromOpacity > 0f)
         {
@@ -251,6 +282,88 @@ public sealed class ContentRenderer : IDisposable
             _ctx.DrawBitmap(_fadeFrom, _fadeFromOpacity, BitmapInterpolationMode.NearestNeighbor);
         }
     }
+
+    /// <summary>
+    /// コンテンツを描く。SVG の詳細の画像があれば、その正しく描けている範囲（画面の画素の境目に合わせて内側へ丸めた長方形）には
+    /// 詳細だけを、範囲の外には土台だけを描く。両方を重ねると半透明の部分が二重に濃くなるため、範囲で描き分ける。
+    /// </summary>
+    private void DrawContent(ColorPipeline pipeline)
+    {
+        var baseTransform = _upright * _view;
+        var baseInterpolation = ChooseInterpolation(_viewScale * _uprightScale, _isVector);
+        if (_isVector) SnapToPixels(ref baseTransform, ref baseInterpolation);
+        if (_detail is null || _detailPipeline is null || !TryGetDetailClip(out var clip))
+        {
+            DrawImage(pipeline.Output, baseTransform, baseInterpolation, null);
+            return;
+        }
+
+        // 土台：詳細の範囲の上・下・左・右の4つの帯
+        var w = (float)_width;
+        var h = (float)_height;
+        Span<RawRectF> strips =
+        [
+            new(0, 0, w, clip.Top),
+            new(0, clip.Bottom, w, h),
+            new(0, clip.Top, clip.Left, clip.Bottom),
+            new(clip.Right, clip.Top, w, clip.Bottom),
+        ];
+        foreach (var strip in strips)
+        {
+            if (strip.Right > strip.Left && strip.Bottom > strip.Top)
+            {
+                DrawImage(pipeline.Output, baseTransform, baseInterpolation, strip);
+            }
+        }
+        var detailTransform = _detailToContent * _view;
+        var detailInterpolation = ChooseInterpolation(_viewScale * _detailScale, smooth: true);
+        SnapToPixels(ref detailTransform, ref detailInterpolation);
+        DrawImage(_detailPipeline.Output, detailTransform, detailInterpolation, clip);
+    }
+
+    /// <summary>
+    /// SVG 用：描く画像の1画素が画面の1画素にほぼ一致する（拡大・縮小なし）ときは、位置を画面の画素の境目にそろえ、
+    /// 補間せずにそのまま描く。半画素ずれた位置に補間して描くと、細い線が2画素ににじんで薄く見えるため。
+    /// 位置のずれは半画素未満なので、見た目の位置は変わらない。
+    /// </summary>
+    private static void SnapToPixels(ref Matrix3x2 m, ref InterpolationMode interpolation)
+    {
+        const float tolerance = 1e-5f;
+        if (MathF.Abs(m.M11 - 1f) > tolerance || MathF.Abs(m.M22 - 1f) > tolerance
+            || MathF.Abs(m.M12) > tolerance || MathF.Abs(m.M21) > tolerance)
+        {
+            return;
+        }
+        m = Matrix3x2.CreateTranslation(MathF.Round(m.M31), MathF.Round(m.M32));
+        interpolation = InterpolationMode.NearestNeighbor;
+    }
+
+    private void DrawImage(ID2D1Image image, Matrix3x2 transform, InterpolationMode interpolation, RawRectF? clip)
+    {
+        // 切り抜きは画面の画素の座標で指定する（変換を戻してから設定）。境目がずれないよう、なめらかにしない（Aliased）
+        if (clip is { } c) _ctx.PushAxisAlignedClip(c, AntialiasMode.Aliased);
+        _ctx.Transform = transform;
+        _ctx.DrawImage(image, null, null, interpolation, CompositeMode.SourceOver);
+        _ctx.Transform = Matrix3x2.Identity;
+        if (clip is not null) _ctx.PopAxisAlignedClip();
+    }
+
+    /// <summary>詳細の画像の正しく描けている範囲を、画面の座標で求めて画素の境目へ内側に丸める。空なら false。</summary>
+    private bool TryGetDetailClip(out RawRectF clip)
+    {
+        var m = _detailToContent * _view;
+        var a = Vector2.Transform(new Vector2(_detailValid.Left, _detailValid.Top), m);
+        var b = Vector2.Transform(new Vector2(_detailValid.Right, _detailValid.Bottom), m);
+        var left = MathF.Max(0, MathF.Ceiling(MathF.Min(a.X, b.X)));
+        var top = MathF.Max(0, MathF.Ceiling(MathF.Min(a.Y, b.Y)));
+        var right = MathF.Min(_width, MathF.Floor(MathF.Max(a.X, b.X)));
+        var bottom = MathF.Min(_height, MathF.Floor(MathF.Max(a.Y, b.Y)));
+        clip = new RawRectF(left, top, right, bottom);
+        return right > left && bottom > top;
+    }
+
+    /// <summary>拡大・縮小の変換の倍率（回転を含んでいても、面積の比の平方根）。</summary>
+    private static float MatrixScale(Matrix3x2 m) => MathF.Sqrt(MathF.Abs(m.GetDeterminant()));
 
     // ---- クロスフェード ----
 
@@ -388,20 +501,35 @@ public sealed class ContentRenderer : IDisposable
         lock (_gate) MarkDeviceLost();
     }
 
-    /// <summary>縮小時は高品質、等倍付近は通常、大きく拡大したらピクセルを確認しやすい最近傍補間にする。</summary>
-    private static InterpolationMode ChooseInterpolation(float scale) => scale switch
+    /// <summary>
+    /// 縮小時は高品質、等倍付近は通常、大きく拡大したらピクセルを確認しやすい最近傍補間にする。
+    /// scale は描く画像の1ピクセルが画面の何ピクセルになるか。smooth（SVG）は拡大しても最近傍にしない
+    /// （SVG は描き直すまでの間だけ拡大して見せるため、四角い画素が見えないほうがよい）。
+    /// </summary>
+    private static InterpolationMode ChooseInterpolation(float scale, bool smooth) => scale switch
     {
         < 1f => InterpolationMode.HighQualityCubic,
         < 4f => InterpolationMode.Cubic,
-        _ => InterpolationMode.NearestNeighbor,
+        _ => smooth ? InterpolationMode.Cubic : InterpolationMode.NearestNeighbor,
     };
 
     private void RebuildPipeline()
     {
         _pipeline?.Dispose();
         _pipeline = null;
-        if (_source is null) return;
-        _pipeline = ColorPipeline.Create(_ctx, _device.WicFactory, _source, _sourceColor, _display);
+        if (_source is not null)
+        {
+            _pipeline = ColorPipeline.Create(_ctx, _device.WicFactory, _source, _sourceColor, _display);
+        }
+        RebuildDetailPipeline();
+    }
+
+    private void RebuildDetailPipeline()
+    {
+        _detailPipeline?.Dispose();
+        _detailPipeline = null;
+        if (_detail is null || _source is null) return;
+        _detailPipeline = ColorPipeline.Create(_ctx, _device.WicFactory, _detail, _sourceColor, _display);
     }
 
     private void CreateTarget()
@@ -421,6 +549,7 @@ public sealed class ContentRenderer : IDisposable
             _disposed = true;
             ReleaseCrossFade();
             _pipeline?.Dispose();
+            _detailPipeline?.Dispose();
             _ctx.Target = null;
             _target?.Dispose();
             _swapChain?.Dispose();

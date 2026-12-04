@@ -359,6 +359,7 @@ public sealed partial class MainWindow
         // ライセンス本文・外部ライブラリのライセンス・ソースコードへの導線（仕様 §2.3、GPL）
         panel.Children.Add(LicenseLink("ライセンス本文（GNU GPL v3）", "LICENSE.txt"));
         panel.Children.Add(LicenseLink("外部ライブラリのライセンス", "THIRD-PARTY-NOTICES.txt"));
+        panel.Children.Add(LicenseLink("SVG の描画部品（resvg）のライセンス", "THIRD-PARTY-NOTICES-SVG.txt"));
         panel.Children.Add(LicenseLink("同梱の FFmpeg のライセンス", Path.Combine("ffmpeg", "licenses")));
         panel.Children.Add(new HyperlinkButton { Content = "ソースコード（GitHub）", NavigateUri = new Uri(SourceUrl), Padding = new Thickness(0) });
 

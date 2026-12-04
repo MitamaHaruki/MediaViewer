@@ -11,7 +11,11 @@ public enum NavigationFilter
     Audio,
 }
 
-public readonly record struct NavigationNeighbors(string? Previous, string? Next)
+/// <summary>
+/// 前後のファイル。FolderKind は、フォルダ直下の対応メディアがすべて同じ種類ならその種類
+/// （画像だけ・動画だけ・音声だけ）、種類が混ざっている・1つもないなら Unknown（仕様決定事項 D23）。
+/// </summary>
+public readonly record struct NavigationNeighbors(string? Previous, string? Next, MediaKind FolderKind = MediaKind.Unknown)
 {
     public static NavigationNeighbors None => default;
 }
@@ -51,7 +55,22 @@ public static class FolderNavigator
         var (prev, next) = FindNeighbors(names, Path.GetFileName(currentPath), filter, NaturalStringComparer.Instance);
         return new NavigationNeighbors(
             prev is null ? null : Path.Combine(directory, prev),
-            next is null ? null : Path.Combine(directory, next));
+            next is null ? null : Path.Combine(directory, next),
+            UniformKind(names));
+    }
+
+    /// <summary>ファイル名がすべて同じ種類の対応メディアならその種類。混ざっている・空・対応外を含むなら Unknown。</summary>
+    public static MediaKind UniformKind(IEnumerable<string> fileNames)
+    {
+        var kind = MediaKind.Unknown;
+        foreach (var name in fileNames)
+        {
+            var k = MediaKinds.FromPath(name);
+            if (k == MediaKind.Unknown) return MediaKind.Unknown;
+            if (kind == MediaKind.Unknown) kind = k;
+            else if (k != kind) return MediaKind.Unknown;
+        }
+        return kind;
     }
 
     /// <summary>

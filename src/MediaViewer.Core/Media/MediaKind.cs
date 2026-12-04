@@ -29,6 +29,8 @@ public static class MediaKinds
         [".webp"] = MediaKind.Image,
         [".tif"] = MediaKind.Image,
         [".tiff"] = MediaKind.Image,
+        [".svg"] = MediaKind.Image,
+        [".svgz"] = MediaKind.Image,
 
         [".mp4"] = MediaKind.Video,
         [".m4v"] = MediaKind.Video,

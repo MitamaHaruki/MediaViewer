@@ -46,6 +46,10 @@ tools/ffmpeg-dl/
 build/ffmpeg/work/
 build/ffmpeg/out/
 
+# SVG の描画用 DLL（mvsvg.dll）：resvg の元のプログラムの取得・展開先と、Rust のビルド結果
+tools/resvg-dl/
+native/mvsvg/target/
+
 # OS
 Thumbs.db
 desktop.ini

@@ -12,6 +12,7 @@ using MediaViewer.Imaging.Color;
 using MediaViewer.Imaging.Decoding;
 using MediaViewer.Imaging.Graphics;
 using MediaViewer.Imaging.Rendering;
+using MediaViewer.Imaging.Svg;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -200,6 +201,7 @@ public sealed partial class MainWindow : Window
     private void ReleaseGraphics()
     {
         _openCts?.Cancel();
+        try { CloseSvgDetail(); } catch (Exception) { }
         try { _renderer?.SetContent(null, SourceColor.Srgb, Matrix3x2.Identity); } catch (Exception) { }
         _playback?.Dispose();
         _playback = null;
@@ -252,6 +254,7 @@ public sealed partial class MainWindow : Window
         if (_renderer is null) return;
         var s = RenderPanel.CompositionScaleX;
         _renderer.SetView((float)(_viewport.Scale * s), (float)(_viewport.OffsetX * s), (float)(_viewport.OffsetY * s));
+        UpdateSvgDetail();
         var start = PerfTrace.Enabled ? Stopwatch.GetTimestamp() : 0;
         _renderer.Render();
         if (PerfTrace.Enabled) PerfTrace.RecordRender(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
@@ -288,7 +291,16 @@ public sealed partial class MainWindow : Window
                 LoadedImage? image = null;
                 try
                 {
-                    image = await Task.Run(() => WicImageLoader.Load(_device!, path, ct), ct);
+                    if (SvgDocument.IsSvgPath(path))
+                    {
+                        // SVG は描画部品（resvg）で、画面に合う解像度で描く（仕様決定事項 D21）
+                        var baseScale = SvgBaseScale();
+                        image = await Task.Run(() => SvgRaster.Load(_device!, path, baseScale, ct), ct);
+                    }
+                    else
+                    {
+                        image = await Task.Run(() => WicImageLoader.Load(_device!, path, ct), ct);
+                    }
                 }
                 catch (Exception) when (kind == MediaKind.Unknown && !ct.IsCancellationRequested)
                 {
@@ -351,7 +363,7 @@ public sealed partial class MainWindow : Window
         {
             FileNotFoundException or DirectoryNotFoundException => $"「{name}」が見つかりません。移動または削除された可能性があります。",
             UnauthorizedAccessException => $"「{name}」へのアクセスが拒否されました。",
-            NotSupportedException => $"「{name}」を開けません：{ex.Message}",
+            NotSupportedException or SvgException => $"「{name}」を開けません：{ex.Message}",
             _ => $"「{name}」を開けませんでした。対応していない形式か、ファイルが壊れている可能性があります。",
         };
     }
@@ -359,6 +371,7 @@ public sealed partial class MainWindow : Window
     /// <summary>表示中のコンテンツを止めて資源を解放する（仕様 §3.3）。</summary>
     private void CloseCurrent()
     {
+        CloseSvgDetail();
         _renderer?.SetContent(null, SourceColor.Srgb, Matrix3x2.Identity);
         _playback?.Close();
         _image?.Dispose();
@@ -375,12 +388,14 @@ public sealed partial class MainWindow : Window
     {
         _image = image;
         _currentKind = MediaKind.Image;
-        _renderer!.SetContent(image.Image, image.Color, image.Orientation.ToUprightMatrix(image.PixelWidth, image.PixelHeight));
+        _renderer!.SetContent(image.Image, image.Color, image.UprightMatrix, isVector: image.Vector is not null);
         UpdateViewportSize();
-        _viewport.SetContent(image.UprightWidth, image.UprightHeight, limitFitToActualSize: true);
-        _mediaInfo = $"画像 {image.PixelWidth}x{image.PixelHeight}、向き {image.Orientation}、色 {image.Color.Label}"
-            + (image.IsHighBitDepth ? "、高ビット深度" : "") + (image.FrameCount > 1 ? $"、{image.FrameCount}フレーム" : "")
-            + (image.Color.Note is { } colorNote ? $"（{colorNote}）" : "");
+        _viewport.SetContent(image.ContentWidth, image.ContentHeight, limitFitToActualSize: true);
+        _mediaInfo = image.Vector is { } svg
+            ? $"SVG {svg.Width:0.##}x{svg.Height:0.##}、色 {image.Color.Label}"
+            : $"画像 {image.PixelWidth}x{image.PixelHeight}、向き {image.Orientation}、色 {image.Color.Label}"
+                + (image.IsHighBitDepth ? "、高ビット深度" : "") + (image.FrameCount > 1 ? $"、{image.FrameCount}フレーム" : "")
+                + (image.Color.Note is { } colorNote ? $"（{colorNote}）" : "");
 
         if (image.Color.UsesFallback)
         {
@@ -472,14 +487,27 @@ public sealed partial class MainWindow : Window
         var filter = _filter;
         if (path is null)
         {
-            _neighbors = NavigationNeighbors.None;
-            UpdateNavigationButtons();
+            SetNeighbors(NavigationNeighbors.None);
             return;
         }
         var neighbors = await Task.Run(() => FolderNavigator.FindNeighbors(path, filter));
         if (path != _currentPath || filter != _filter) return;
+        SetNeighbors(neighbors);
+    }
+
+    /// <summary>
+    /// 前後のファイルを更新し、前へ・次へのボタンと、自動送り（フォルダが1種類だけかで変わる、D23）の表示に反映する。
+    /// </summary>
+    private void SetNeighbors(NavigationNeighbors neighbors)
+    {
+        var autoPlayChanged = neighbors.FolderKind != _neighbors.FolderKind;
         _neighbors = neighbors;
         UpdateNavigationButtons();
+        if (autoPlayChanged)
+        {
+            UpdateAutoPlayUi();
+            UpdateUi();
+        }
     }
 
     private async void Navigate(bool forward)
@@ -487,10 +515,10 @@ public sealed partial class MainWindow : Window
         var path = _currentPath;
         if (path is null) return;
         // 移動の都度フォルダを列挙し直し、追加・削除を反映する（仕様決定事項 #9）
-        var neighbors = await Task.Run(() => FolderNavigator.FindNeighbors(path, _filter));
-        if (path != _currentPath) return;
-        _neighbors = neighbors;
-        UpdateNavigationButtons();
+        var filter = _filter;
+        var neighbors = await Task.Run(() => FolderNavigator.FindNeighbors(path, filter));
+        if (path != _currentPath || filter != _filter) return;
+        SetNeighbors(neighbors);
         var target = forward ? neighbors.Next : neighbors.Previous;
         if (target is null) return; // 先頭・末尾では循環しない（仕様 §4.3-3）
         await OpenAsync(target);

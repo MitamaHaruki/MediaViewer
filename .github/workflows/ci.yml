@@ -23,6 +23,19 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      # SVG の描画用 DLL（mvsvg.dll）。resvg の元のプログラムと Rust のビルド結果は、版と入口のソースが同じなら使い回す
+      - name: SVG 描画部品のキャッシュ
+        uses: actions/cache@v6
+        with:
+          path: |
+            tools/resvg-dl/download
+            native/mvsvg/target
+          key: mvsvg-${{ runner.os }}-${{ hashFiles('build/resvg/build.ps1', 'native/mvsvg/**', '!native/mvsvg/target/**') }}
+
+      - name: SVG 描画部品（mvsvg.dll）を作成
+        shell: pwsh
+        run: ./build/resvg/build.ps1
+
       - name: ビルド
         run: dotnet build MediaViewer.slnx -c Release
 

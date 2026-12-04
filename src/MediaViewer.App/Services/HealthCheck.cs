@@ -3,6 +3,7 @@ using MediaViewer.Core.Conversion;
 using MediaViewer.Core.Diagnostics;
 using MediaViewer.Core.Settings;
 using MediaViewer.Imaging.Graphics;
+using MediaViewer.Imaging.Svg;
 
 namespace MediaViewer.App.Services;
 
@@ -34,6 +35,18 @@ internal static class HealthCheck
             }
         });
         ok &= Check("描画", () => GraphicsDevice.Create().Dispose());
+        ok &= Check("SVG", () =>
+        {
+            // 同梱の描画部品（mvsvg.dll）で赤い正方形を描き、色の並び（BGRA）まで確かめる
+            using var svg = SvgDocument.Parse(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"2\"><rect width=\"2\" height=\"2\" fill=\"#ff0000\"/></svg>"u8, null);
+            var pixels = new byte[2 * 2 * 4];
+            svg.Render(pixels, 2, 2, System.Numerics.Matrix3x2.Identity);
+            if (pixels[0] != 0 || pixels[1] != 0 || pixels[2] != 255 || pixels[3] != 255)
+            {
+                throw new InvalidOperationException("SVG の描画結果が正しくありません。");
+            }
+        });
         ok &= Check("再生", () => _ = new FFmpegInteropX.MediaSourceConfig());
         ok &= Check("変換", () =>
         {

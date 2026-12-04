@@ -60,6 +60,14 @@ FFmpeg（変換用の ffmpeg.exe / ffprobe.exe。インストール先の ffmpeg
   MinGW-w64 の実行時ライブラリ（GCC Runtime Library Exception 付き GPL v3、winpthreads は MIT 系）
   各ライブラリのライセンス文と版は ffmpeg\licenses フォルダ（FFMPEG-BUILD-INFO.txt）を参照してください。
 
+resvg（SVG の描画。mvsvg.dll に組み込み）
+  著作権者: the resvg Authors
+  ライセンス: Apache License 2.0 または MIT License（いずれかを選択）
+  https://github.com/linebender/resvg
+  mvsvg.dll は resvg の上にメディアビューワー用の入口を加えたもの（ソースは native/mvsvg、作り方は build/resvg）。
+  resvg が使う部品（usvg、tiny-skia、fontdb、roxmltree など。MIT・Apache 2.0・BSD・Zlib・Unicode 等）の
+  一覧とライセンス文は、インストール先の THIRD-PARTY-NOTICES-SVG.txt を参照してください。
+
 WiX Toolset（インストーラーの画面と処理の一部。インストーラー内に含まれる）
   著作権者: .NET Foundation and contributors
   ライセンス: Microsoft Reciprocal License (MS-RL)
