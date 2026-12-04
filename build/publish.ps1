@@ -32,10 +32,21 @@ dotnet publish (Join-Path $root 'src/MediaViewer.App/MediaViewer.App.csproj') -c
 if ($LASTEXITCODE -ne 0) { throw 'アプリの発行に失敗しました。' }
 
 # 更新プログラム：Native AOT の単体実行ファイル
+# Native AOT がリンカーを探すときに通る Visual Studio の VsDevCmd.bat は、vswhere.exe のフォルダへ移ってから
+# 名前だけで呼ぶ。今のフォルダのプログラムを探さない設定（NoDefaultCurrentDirectoryInExePath）の環境では
+# 見つからずに失敗するので、この発行の間だけ vswhere.exe のフォルダを PATH に加える。
 $updaterOut = Join-Path ([IO.Path]::GetTempPath()) ("MediaViewer-Updater-" + [guid]::NewGuid().ToString('N'))
-dotnet publish (Join-Path $root 'src/MediaViewer.Updater/MediaViewer.Updater.csproj') -c Release `
-    -p:Version=$Version -p:DebugType=none -o $updaterOut
-if ($LASTEXITCODE -ne 0) { throw '更新プログラムの発行に失敗しました。' }
+$savedPath = $env:PATH
+$vsInstaller = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
+if (Test-Path (Join-Path $vsInstaller 'vswhere.exe')) { $env:PATH = "$vsInstaller;$env:PATH" }
+try {
+    dotnet publish (Join-Path $root 'src/MediaViewer.Updater/MediaViewer.Updater.csproj') -c Release `
+        -p:Version=$Version -p:DebugType=none -o $updaterOut
+    if ($LASTEXITCODE -ne 0) { throw '更新プログラムの発行に失敗しました。' }
+}
+finally {
+    $env:PATH = $savedPath
+}
 Copy-Item (Join-Path $updaterOut 'MediaViewer.Updater.exe') $Output
 Remove-Item $updaterOut -Recurse -Force
 
