@@ -93,7 +93,7 @@
 
 ## ビルド方法
 
-必要なもの：Windows 11、.NET SDK 10.0 以降。
+必要なもの：Windows 11、.NET SDK 10（10.0.403 以降）。リポジトリ直下の `global.json` で、.NET 10 の SDK を使うよう決めています。.NET 11 などの新しい SDK が入っていても、ビルドには .NET 10 の SDK が使われます。
 
 ```bash
 dotnet build MediaViewer.slnx -c Debug
