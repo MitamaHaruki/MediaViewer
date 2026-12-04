@@ -94,7 +94,7 @@
 
 ## ビルド方法
 
-必要なもの：Windows 11、.NET SDK 10（10.0.403 以降）、Rust（rustup。SVG の描画部品を作るのに使います）。リポジトリ直下の `global.json` で、.NET 10 の SDK を使うよう決めています。.NET 11 などの新しい SDK が入っていても、ビルドには .NET 10 の SDK が使われます。
+必要なもの：Windows 11、.NET SDK 10（10.0.403 以降）、Rust（rustup）、Visual Studio 2026 の「C++ によるデスクトップ開発」（または Build Tools の C++ の道具）。Rust と C++ の道具は、SVG の描画部品を作るのに使います（Windows の Rust は、リンクに Visual Studio の C++ の道具を使います）。C++ の道具は、配布用の発行で更新プログラム（Native AOT）を作るのにも使います。リポジトリ直下の `global.json` で、.NET 10 の SDK を使うよう決めています。.NET 11 などの新しい SDK が入っていても、ビルドには .NET 10 の SDK が使われます。
 
 SVG の描画部品（`mvsvg.dll`）を先に作ります。resvg の元のプログラムを取得して照合し（初回のみ、約 14 MB）、`native/mvsvg` を Rust でビルドして `tools/resvg-dl/bin`（Git 管理外）に置きます。アプリと試験のビルドは、そこから DLL を複写します。
 
