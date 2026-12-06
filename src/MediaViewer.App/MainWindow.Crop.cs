@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using MediaViewer.Core.Conversion;
 using MediaViewer.Core.Diagnostics;
+using MediaViewer.Core.Editing;
 using MediaViewer.Core.Media;
 using MediaViewer.Imaging.Conversion;
 using Microsoft.UI.Input;
@@ -13,15 +14,19 @@ using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Storage.Streams;
+using Windows.System;
 using PointerDeviceType = Microsoft.UI.Input.PointerDeviceType;
 
 namespace MediaViewer.App;
 
 /// <summary>
-/// トリミング（仕様決定事項 D27）。右クリックメニューの「トリミング」で始め、切り抜く範囲を枠とつまみで決める。
+/// トリミング（仕様決定事項 D27・D28）。右クリックメニューの「トリミング」で始め、切り抜く範囲を枠とつまみで決める。
+/// Shift を押しながら大きさを変える（新しく描く）と、縦横比を保つ。
+/// 編集中の右クリック（長押し）は編集用のメニュー（正方形・横長・縦長・サイズ指定・リセット・キャンセル）になる。
 /// 右下のボタンで、名前を付けて保存・上書き保存（確認してから）・クリップボードにコピーができる。
 /// 範囲は向きを補正した画像の画素の座標で持ち、表示の倍率・位置が変わっても同じ範囲を指す（ホイールでの拡大縮小もできる）。
-/// 対象は画素の画像だけ（SVG・HDR の画像・アルバムアートは対象外）。Esc・ファイルの切り替えでやめる。
+/// 範囲の計算は <see cref="CropGeometry"/> で行う。
+/// 対象は画素の画像だけ（SVG・HDR の画像・アルバムアートは対象外）。Esc・メニューの「キャンセル」・ファイルの切り替えでやめる。
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -29,16 +34,6 @@ public sealed partial class MainWindow
     private const double CropGrabMouse = 8;         // 枠・つまみをつかめる距離（DIP、マウス）
     private const double CropGrabTouch = 16;        // 同（タッチ・ペン）
     private const double CropNewThreshold = 3;      // 新しい範囲を描き始める移動量（DIP）
-
-    [Flags]
-    private enum CropEdges
-    {
-        None = 0,
-        Left = 1,
-        Top = 2,
-        Right = 4,
-        Bottom = 8,
-    }
 
     private enum CropDragMode
     {
@@ -61,14 +56,15 @@ public sealed partial class MainWindow
     private bool _cropBusy;
     private bool _cropCanOverwrite;
     private int _cropGeneration;
-    private Rect _crop;                 // 切り抜く範囲（向きを補正した画像の画素の座標、整数）
+    private CropBox _crop;              // 切り抜く範囲（向きを補正した画像の画素の座標）
     private CropDragMode _cropDrag;
     private CropEdges _cropEdges;
     private uint? _cropPointer;
     private Point _cropStartScreen;
     private Point _cropStartContent;
+    private Point _cropLastScreen;      // ドラッグ中の最後の位置（Shift の押し離しで計算し直すため）
     private Point _cropPanLast;
-    private Rect _cropOrigin;
+    private CropBox _cropOrigin;        // ドラッグを始めたときの範囲
 
     /// <summary>表示中のものをトリミングできるか（画素の画像で、SVG・HDR ではない）。</summary>
     private bool CanCrop =>
@@ -88,9 +84,11 @@ public sealed partial class MainWindow
             };
             CropCanvas.Children.Add(_cropHandles[i]);
         }
-        // 編集中も右クリック（長押し）でメニューを出せるようにする（「トリミング」をもう一度選ぶとやめる）
-        CropLayer.ContextFlyout = ViewerContextMenu;
     }
+
+    /// <summary>画像の大きさ（向きを補正した画素数）。</summary>
+    private (int Width, int Height) CropImageSize() =>
+        ((int)Math.Round(_viewport.ContentWidth), (int)Math.Round(_viewport.ContentHeight));
 
     private void OnContextCropClick(object sender, RoutedEventArgs e)
     {
@@ -111,7 +109,8 @@ public sealed partial class MainWindow
         _cropBusy = false;
         _cropCanOverwrite = false;
         var generation = ++_cropGeneration;
-        _crop = new Rect(0, 0, _viewport.ContentWidth, _viewport.ContentHeight);
+        var (imageWidth, imageHeight) = CropImageSize();
+        _crop = CropGeometry.Whole(imageWidth, imageHeight);
         _cropDrag = CropDragMode.None;
         CropLayer.Visibility = CropActions.Visibility = Visibility.Visible;
         CropLayer.SetCursor(InputSystemCursorShape.Cross);
@@ -197,13 +196,13 @@ public sealed partial class MainWindow
             Canvas.SetLeft(_cropHandles[i], x - CropHandleSize / 2);
             Canvas.SetTop(_cropHandles[i], y - CropHandleSize / 2);
         }
-        CropSizeText.Text = $"{(int)_crop.Width:N0} × {(int)_crop.Height:N0}";
+        CropSizeText.Text = $"{_crop.Width:N0} × {_crop.Height:N0}";
         // 大きさの表示は枠の左上の外側に置く（上に余裕がなければ内側）
         Canvas.SetLeft(CropSizeBadge, Math.Max(0, r.X) + (r.X >= 0 ? 0 : 8));
         Canvas.SetTop(CropSizeBadge, r.Y >= 30 ? r.Y - 28 : Math.Max(0, r.Y) + 8);
     }
 
-    private Rect CropToScreen(Rect content)
+    private Rect CropToScreen(CropBox content)
     {
         var s = _viewport.Scale;
         return new Rect(content.X * s + _viewport.OffsetX, content.Y * s + _viewport.OffsetY, content.Width * s, content.Height * s);
@@ -242,7 +241,7 @@ public sealed partial class MainWindow
         var screen = CropToScreen(_crop);
         var edges = HitCropEdges(screen, point.Position, mouse ? CropGrabMouse : CropGrabTouch);
         _cropOrigin = _crop;
-        _cropStartScreen = point.Position;
+        _cropStartScreen = _cropLastScreen = point.Position;
         _cropStartContent = ScreenToContent(point.Position);
         _cropEdges = edges;
         _cropDrag = edges != CropEdges.None ? CropDragMode.Resize
@@ -264,27 +263,52 @@ public sealed partial class MainWindow
             return;
         }
         var p = point.Position;
+        if (_cropDrag == CropDragMode.Pan)
+        {
+            _viewport.Pan(p.X - _cropPanLast.X, p.Y - _cropPanLast.Y);
+            _cropPanLast = p;
+            e.Handled = true;
+            return;
+        }
+        _cropLastScreen = p;
+        if (ApplyCropDrag(p, e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))) e.Handled = true;
+    }
+
+    /// <summary>
+    /// ドラッグの今の位置 p（画面の座標）から範囲を求めて表示する。shift なら、ドラッグを始めたときの範囲の縦横比を保つ。
+    /// 範囲を変えたら true。
+    /// </summary>
+    private bool ApplyCropDrag(Point p, bool shift)
+    {
+        var (imageWidth, imageHeight) = CropImageSize();
+        var c = ScreenToContent(p);
+        var dx = c.X - _cropStartContent.X;
+        var dy = c.Y - _cropStartContent.Y;
+        var keep = shift ? CropAspect.Of(_cropOrigin) : (CropAspect?)null;
         switch (_cropDrag)
         {
-            case CropDragMode.Pan:
-                _viewport.Pan(p.X - _cropPanLast.X, p.Y - _cropPanLast.Y);
-                _cropPanLast = p;
-                break;
             case CropDragMode.Move:
-                _crop = MoveCrop(_cropOrigin, ScreenToContent(p));
+                _crop = CropGeometry.Move(_cropOrigin, dx, dy, imageWidth, imageHeight);
                 break;
             case CropDragMode.Resize:
-                _crop = ResizeCrop(_cropOrigin, _cropEdges, ScreenToContent(p));
+                _crop = CropGeometry.Resize(_cropOrigin, _cropEdges, dx, dy, imageWidth, imageHeight, keep);
                 break;
             case CropDragMode.New:
-                if (Math.Abs(p.X - _cropStartScreen.X) < CropNewThreshold && Math.Abs(p.Y - _cropStartScreen.Y) < CropNewThreshold) return;
-                _crop = NewCrop(_cropStartContent, ScreenToContent(p));
+                if (Math.Abs(p.X - _cropStartScreen.X) < CropNewThreshold && Math.Abs(p.Y - _cropStartScreen.Y) < CropNewThreshold) return false;
+                _crop = CropGeometry.New(_cropStartContent.X, _cropStartContent.Y, c.X, c.Y, imageWidth, imageHeight, keep);
                 break;
             default:
-                return;
+                return false;
         }
         UpdateCropOverlay();
-        e.Handled = true;
+        return true;
+    }
+
+    /// <summary>ドラッグ中に Shift を押した・離したときは、マウスを動かさなくてもすぐ範囲を計算し直す。</summary>
+    private void OnCropShiftChanged(bool down)
+    {
+        if (!_cropping || _cropPointer is null || _cropDrag is not (CropDragMode.Resize or CropDragMode.New)) return;
+        ApplyCropDrag(_cropLastScreen, down);
     }
 
     private void OnCropPointerReleased(object sender, PointerRoutedEventArgs e)
@@ -325,48 +349,100 @@ public sealed partial class MainWindow
         return edges;
     }
 
-    private bool CropCoversWholeImage() =>
-        _crop.X <= 0 && _crop.Y <= 0 && _crop.Width >= _viewport.ContentWidth && _crop.Height >= _viewport.ContentHeight;
-
-    private Rect MoveCrop(Rect origin, Point content)
+    private bool CropCoversWholeImage()
     {
-        var dx = Math.Round(content.X - _cropStartContent.X);
-        var dy = Math.Round(content.Y - _cropStartContent.Y);
-        var x = Math.Clamp(origin.X + dx, 0, Math.Max(0, _viewport.ContentWidth - origin.Width));
-        var y = Math.Clamp(origin.Y + dy, 0, Math.Max(0, _viewport.ContentHeight - origin.Height));
-        return new Rect(x, y, origin.Width, origin.Height);
+        var (imageWidth, imageHeight) = CropImageSize();
+        return _crop.X <= 0 && _crop.Y <= 0 && _crop.Width >= imageWidth && _crop.Height >= imageHeight;
     }
 
-    /// <summary>つまんだ辺を動かす。辺は画像の中に収め、反対の辺を越えない（1 画素以上残す）。</summary>
-    private Rect ResizeCrop(Rect origin, CropEdges edges, Point content)
+    private PixelRect CropPixels() => new(_crop.X, _crop.Y, _crop.Width, _crop.Height);
+
+    // ---- 編集用のメニュー（仕様決定事項 D28） ----
+
+    private void OnCropContextMenuOpening(object? sender, object e)
     {
-        var dx = content.X - _cropStartContent.X;
-        var dy = content.Y - _cropStartContent.Y;
-        double l = origin.Left, t = origin.Top, r = origin.Right, b = origin.Bottom;
-        if (edges.HasFlag(CropEdges.Left)) l = Math.Clamp(Math.Round(origin.Left + dx), 0, r - 1);
-        if (edges.HasFlag(CropEdges.Right)) r = Math.Clamp(Math.Round(origin.Right + dx), l + 1, _viewport.ContentWidth);
-        if (edges.HasFlag(CropEdges.Top)) t = Math.Clamp(Math.Round(origin.Top + dy), 0, b - 1);
-        if (edges.HasFlag(CropEdges.Bottom)) b = Math.Clamp(Math.Round(origin.Bottom + dy), t + 1, _viewport.ContentHeight);
-        return new Rect(l, t, r - l, b - t);
+        foreach (var item in CropContextMenu.Items) item.IsEnabled = _cropping && !_cropBusy;
     }
 
-    /// <summary>ドラッグの始めの点と今の点を角とする、新しい範囲（画像の中に収め、1 画素以上）。</summary>
-    private Rect NewCrop(Point start, Point current)
+    private void OnCropSquareClick(object sender, RoutedEventArgs e) => ApplyCropPreset(CropAspect.Square);
+
+    private void OnCropLandscapeClick(object sender, RoutedEventArgs e) => ApplyCropPreset(CropAspect.Landscape);
+
+    private void OnCropPortraitClick(object sender, RoutedEventArgs e) => ApplyCropPreset(CropAspect.Portrait);
+
+    /// <summary>縦横比の決まった、画像に収まるいちばん大きな範囲を、画像の中心に出す（その後は自由に変えられる）。</summary>
+    private void ApplyCropPreset(CropAspect aspect)
     {
-        var (w, h) = (_viewport.ContentWidth, _viewport.ContentHeight);
-        var x0 = Math.Clamp(Math.Round(start.X), 0, w);
-        var x1 = Math.Clamp(Math.Round(current.X), 0, w);
-        var y0 = Math.Clamp(Math.Round(start.Y), 0, h);
-        var y1 = Math.Clamp(Math.Round(current.Y), 0, h);
-        var (l, r) = (Math.Min(x0, x1), Math.Max(x0, x1));
-        var (t, b) = (Math.Min(y0, y1), Math.Max(y0, y1));
-        if (r - l < 1) (l, r) = r + 1 <= w ? (l, l + 1) : (w - 1, w);
-        if (b - t < 1) (t, b) = b + 1 <= h ? (t, t + 1) : (h - 1, h);
-        return new Rect(l, t, r - l, b - t);
+        if (!_cropping || _cropBusy) return;
+        var (imageWidth, imageHeight) = CropImageSize();
+        SetCrop(CropGeometry.Preset(imageWidth, imageHeight, aspect));
     }
 
-    private PixelRect CropPixels() =>
-        new((int)Math.Round(_crop.X), (int)Math.Round(_crop.Y), (int)Math.Round(_crop.Width), (int)Math.Round(_crop.Height));
+    private void OnCropResetClick(object sender, RoutedEventArgs e)
+    {
+        if (!_cropping || _cropBusy) return;
+        var (imageWidth, imageHeight) = CropImageSize();
+        SetCrop(CropGeometry.Whole(imageWidth, imageHeight));
+    }
+
+    private void OnCropCancelClick(object sender, RoutedEventArgs e) => EndCrop();
+
+    /// <summary>幅・高さ（画素）を入れて範囲を決める。今の範囲の中心に置き、画像の中に収める。</summary>
+    private async void OnCropSizeClick(object sender, RoutedEventArgs e)
+    {
+        if (!_cropping || _cropBusy) return;
+        var generation = _cropGeneration;
+        var (imageWidth, imageHeight) = CropImageSize();
+        var widthBox = CreateCropSizeBox("幅（画素）", _crop.Width, imageWidth);
+        var heightBox = CreateCropSizeBox("高さ（画素）", _crop.Height, imageHeight);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "サイズ指定",
+            Content = new StackPanel { Spacing = 12, MinWidth = 240, Children = { widthBox, heightBox } },
+            PrimaryButtonText = "決定",
+            CloseButtonText = "キャンセル",
+            DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = ElementTheme.Dark,
+        };
+        var result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary || !_cropping || generation != _cropGeneration) return;
+        var width = double.IsNaN(widthBox.Value) ? _crop.Width : (int)Math.Round(widthBox.Value);
+        var height = double.IsNaN(heightBox.Value) ? _crop.Height : (int)Math.Round(heightBox.Value);
+        SetCrop(CropGeometry.Sized(_crop, width, height, imageWidth, imageHeight));
+    }
+
+    private static NumberBox CreateCropSizeBox(string header, int value, int maximum)
+    {
+        var box = new NumberBox
+        {
+            Header = header,
+            Value = value,
+            Minimum = 1,
+            Maximum = maximum,
+            SmallChange = 1,
+            LargeChange = 10,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            ValidationMode = NumberBoxValidationMode.InvalidInputOverwritten,
+            NumberFormatter = new Windows.Globalization.NumberFormatting.DecimalFormatter { FractionDigits = 0, IsGrouped = false },
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, header);
+        return box;
+    }
+
+    /// <summary>メニューで決めた範囲を出す（ドラッグの途中なら、それはやめる）。</summary>
+    private void SetCrop(CropBox crop)
+    {
+        if (_cropPointer is not null)
+        {
+            CropLayer.ReleasePointerCaptures();
+            _cropPointer = null;
+        }
+        _cropDrag = CropDragMode.None;
+        _crop = crop;
+        UpdateCropOverlay();
+        FocusViewer();
+    }
 
     // ---- 保存・コピー ----
 

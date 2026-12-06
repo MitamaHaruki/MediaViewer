@@ -12,7 +12,8 @@
           AllowDrop="True"
           DragOver="OnDragOver"
           Drop="OnDrop"
-          PreviewKeyDown="OnPreviewKeyDown">
+          PreviewKeyDown="OnPreviewKeyDown"
+          PreviewKeyUp="OnPreviewKeyUp">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -274,7 +275,7 @@
                 <Border x:Name="InputSurface" Background="Transparent" />
             </ContentControl>
 
-            <!-- トリミングの編集（仕様決定事項 D27）。範囲の外を暗くし、枠と8つのつまみを描く。編集中のマウス・タッチはこの層で受ける -->
+            <!-- トリミングの編集（仕様決定事項 D27・D28）。範囲の外を暗くし、枠と8つのつまみを描く。編集中のマウス・タッチはこの層で受ける -->
             <local:CropSurface x:Name="CropLayer"
                   Visibility="Collapsed"
                   Background="Transparent"
@@ -286,6 +287,18 @@
                   PointerCanceled="OnCropPointerReleased"
                   PointerCaptureLost="OnCropPointerReleased"
                   PointerWheelChanged="OnInputPointerWheelChanged">
+                <!-- 編集中の右クリック（タッチでは長押し）のメニュー -->
+                <local:CropSurface.ContextFlyout>
+                    <MenuFlyout x:Name="CropContextMenu" Opening="OnCropContextMenuOpening">
+                        <MenuFlyoutItem Text="正方形" Click="OnCropSquareClick" />
+                        <MenuFlyoutItem Text="横長" Click="OnCropLandscapeClick" />
+                        <MenuFlyoutItem Text="縦長" Click="OnCropPortraitClick" />
+                        <MenuFlyoutItem Text="サイズ指定" Click="OnCropSizeClick" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="リセット" Click="OnCropResetClick" />
+                        <MenuFlyoutItem Text="キャンセル" KeyboardAcceleratorTextOverride="Esc" Click="OnCropCancelClick" />
+                    </MenuFlyout>
+                </local:CropSurface.ContextFlyout>
                 <Path x:Name="CropShade" Fill="#A0000000" IsHitTestVisible="False">
                     <Path.Data>
                         <GeometryGroup FillRule="EvenOdd">

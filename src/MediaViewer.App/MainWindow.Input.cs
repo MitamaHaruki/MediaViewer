@@ -163,6 +163,13 @@ public sealed partial class MainWindow
 
     // ---- キーボード（仕様 §14） ----
 
+    private static bool IsShiftKey(VirtualKey key) => key is VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift;
+
+    private void OnPreviewKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (_cropping && IsShiftKey(e.Key)) OnCropShiftChanged(false);
+    }
+
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         var focused = FocusManager.GetFocusedElement(Content.XamlRoot);
@@ -188,6 +195,13 @@ public sealed partial class MainWindow
             return;
         }
 #endif
+
+        // トリミングでドラッグ中に Shift を押すと、縦横比を保つ（仕様決定事項 D28）
+        if (_cropping && IsShiftKey(e.Key))
+        {
+            OnCropShiftChanged(true);
+            return;
+        }
 
         switch (e.Key)
         {
