@@ -2,7 +2,10 @@ using MediaViewer.Core.Media;
 
 namespace MediaViewer.Core.Conversion;
 
-/// <summary>変換の出力形式（仕様 §3.1 の対応形式）。</summary>
+/// <summary>
+/// 変換の出力形式（仕様 §3.1 の対応形式）。並びは種類ごと（画像 → 動画 → 音声）で、<see cref="ConversionFormats.Kind"/> はこの並びで種類を決める。
+/// SVG は画像から作れる（仕様決定事項 D25）。
+/// </summary>
 public enum ConversionFormat
 {
     Png,
@@ -11,6 +14,7 @@ public enum ConversionFormat
     Gif,
     WebP,
     Tiff,
+    Svg,
     Mp4,
     Mkv,
     Mov,
@@ -33,6 +37,7 @@ public static class ConversionFormats
         ConversionFormat.Gif => ".gif",
         ConversionFormat.WebP => ".webp",
         ConversionFormat.Tiff => ".tif",
+        ConversionFormat.Svg => ".svg",
         ConversionFormat.Mp4 => ".mp4",
         ConversionFormat.Mkv => ".mkv",
         ConversionFormat.Mov => ".mov",
@@ -57,14 +62,14 @@ public static class ConversionFormats
 
     public static MediaKind Kind(this ConversionFormat f) => f switch
     {
-        <= ConversionFormat.Tiff => MediaKind.Image,
+        <= ConversionFormat.Svg => MediaKind.Image,
         <= ConversionFormat.WebM => MediaKind.Video,
         _ => MediaKind.Audio,
     };
 
     /// <summary>
     /// 入力の種類に対して選べる出力形式。種類をまたぐ変換（動画→音声など）は初期版の対象外（仕様 §9.2）。
-    /// 入力と同じ形式は変換の意味がないため除く。
+    /// 入力と同じ形式は変換の意味がないため除く（SVG・SVGZ から SVG も除く）。
     /// </summary>
     public static IReadOnlyList<ConversionFormat> TargetsFor(MediaKind kind, string inputPath)
     {
@@ -83,6 +88,7 @@ public static class ConversionFormats
         ".gif" => ConversionFormat.Gif,
         ".webp" => ConversionFormat.WebP,
         ".tif" or ".tiff" => ConversionFormat.Tiff,
+        ".svg" or ".svgz" => ConversionFormat.Svg,
         ".mp4" or ".m4v" => ConversionFormat.Mp4,
         ".mkv" => ConversionFormat.Mkv,
         ".mov" => ConversionFormat.Mov,

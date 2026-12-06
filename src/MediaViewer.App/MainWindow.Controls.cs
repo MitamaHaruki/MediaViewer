@@ -421,6 +421,7 @@ public sealed partial class MainWindow
             ("サイドバーの表示形式", "見出しの横のボタン（一覧／サムネイル2列）", "見出しの横のボタン"),
             ("ファイルをコピー（サイドバー）", "項目をエクスプローラーなどへドラッグ", "項目を長押ししてからドラッグ"),
             ("印刷（画像）", "Ctrl+P", "メニュー「ファイル → 印刷」"),
+            ("トリミング（画像）", "右クリック →「トリミング」、枠をドラッグ（Esc でやめる）", "長押し →「トリミング」、枠をドラッグ"),
             ("メニューを出す", "右クリック", "長押し"),
             ("フルスクリーン", "F11（Esc で戻る）", "フルスクリーンボタン"),
         ];
@@ -451,21 +452,12 @@ public sealed partial class MainWindow
         AddRow(0, "操作", "マウス・キーボード", "タッチ", header: true);
         for (var i = 0; i < rows.Length; i++) AddRow(i + 1, rows[i].Action, rows[i].Mouse, rows[i].Touch, header: false);
 
-        var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(grid);
-        panel.Children.Add(new TextBlock
-        {
-            Text = "スライドショーは「表示 → 移動フィルター」が「画像のみ」のとき、連続再生は「動画のみ」「音声のみ」のときに使えます。"
-                + "スライドショーの画像の切り替えはクロスフェードになります。"
-                + "リピートが ON なら最後のファイルの次は最初に戻り、OFF なら最後で止まります。"
-                + "早送り・巻き戻しの秒数とスライドショーの切り替え間隔は「設定 → 一般設定」で変更できます。"
-                + "フルスクリーンでは、操作しないと約5秒で操作バーが隠れます。",
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75,
-        });
-        await ShowDialogAsync("操作方法", new ScrollViewer { Content = panel, MaxHeight = 520 }, maxWidth: 860);
+        await ShowDialogAsync("操作方法", new ScrollViewer { Content = grid, MaxHeight = 520 }, maxWidth: 860);
     }
 
+    /// <summary>
+    /// 色管理の診断情報。仕様決定事項 D24 でメニューから外し、画面からは開けない（開発・調査のために仕組みだけ残している）。
+    /// </summary>
     private async void OnDiagnosticsClick(object sender, RoutedEventArgs e)
     {
         var lines = new List<string>

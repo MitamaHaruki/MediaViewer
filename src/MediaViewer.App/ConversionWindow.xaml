@@ -25,24 +25,41 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="InputBox" IsReadOnly="True" AutomationProperties.Name="入力ファイル" />
-                <Button x:Name="BrowseInputButton" Grid.Column="1" Content="参照..." Click="OnBrowseInputClick" />
+                <Button x:Name="BrowseInputButton" Grid.Column="1" Content="参照" Click="OnBrowseInputClick" />
             </Grid>
         </StackPanel>
 
-        <!-- 出力形式と、SVG のときだけ描く大きさ（倍率） -->
+        <!-- 出力形式と、形式ごとの設定（SVG を描く大きさ・SVG の作り方・JPEG の品質） -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="16">
             <ComboBox x:Name="FormatBox"
                       Header="出力形式"
-                      MinWidth="220"
+                      MinWidth="190"
                       SelectionChanged="OnFormatChanged"
                       AutomationProperties.Name="出力形式" />
             <ComboBox x:Name="ScaleBox"
                       Header="大きさ（SVG の倍率）"
-                      MinWidth="220"
+                      MinWidth="190"
                       Visibility="Collapsed"
                       SelectionChanged="OnScaleChanged"
                       ToolTipService.ToolTip="SVG を何倍の大きさの画像として描くか。拡大しても粗くなりません。"
                       AutomationProperties.Name="SVG の倍率" />
+            <ComboBox x:Name="MethodBox"
+                      Header="作り方"
+                      MinWidth="230"
+                      Visibility="Collapsed"
+                      AutomationProperties.Name="SVG の作り方" />
+            <StackPanel x:Name="QualityPanel" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                <Slider x:Name="QualitySlider"
+                        Header="品質"
+                        Width="160"
+                        Minimum="0"
+                        Maximum="100"
+                        StepFrequency="1"
+                        Value="92"
+                        ValueChanged="OnQualityChanged"
+                        AutomationProperties.Name="JPEG の品質" />
+                <TextBlock x:Name="QualityText" Text="92" MinWidth="28" VerticalAlignment="Bottom" Margin="0,0,0,8" />
+            </StackPanel>
         </StackPanel>
 
         <!-- 保存先 -->
@@ -54,33 +71,14 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="FolderBox" TextChanged="OnOutputTextChanged" AutomationProperties.Name="保存先フォルダ" />
-                <Button x:Name="BrowseFolderButton" Grid.Column="1" Content="参照..." Click="OnBrowseFolderClick" />
+                <Button x:Name="BrowseFolderButton" Grid.Column="1" Content="参照" Click="OnBrowseFolderClick" />
             </Grid>
         </StackPanel>
 
         <TextBox x:Name="FileNameBox" Grid.Row="3" Header="ファイル名" TextChanged="OnOutputTextChanged" AutomationProperties.Name="ファイル名" />
 
-        <!-- 変換前の確認事項（失われるもの・品質が変わるもの） -->
-        <ScrollViewer Grid.Row="4" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="8">
-                <TextBlock x:Name="AnalyzingText" Text="ファイルを調べています..." Opacity="0.7" Visibility="Collapsed" />
-                <ItemsControl x:Name="NoticeList">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="x:String">
-                            <Grid ColumnSpacing="8" Margin="0,0,0,6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <FontIcon Glyph="&#xE7BA;" FontSize="14" Foreground="#FFFFC83D" VerticalAlignment="Top" Margin="0,2,0,0" />
-                                <TextBlock Grid.Column="1" Text="{x:Bind}" TextWrapping="Wrap" />
-                            </Grid>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <TextBlock x:Name="NoLossText" Text="変換による劣化や欠落はありません（再エンコードなし）。" Opacity="0.75" Visibility="Collapsed" />
-            </StackPanel>
-        </ScrollViewer>
+        <!-- 変換前の調査中の表示（仕様決定事項 D24 で、失われるもの・品質が変わるものの注意書きは出さない） -->
+        <TextBlock x:Name="AnalyzingText" Grid.Row="4" Text="ファイルを調べています" Opacity="0.7" Visibility="Collapsed" />
 
         <!-- 進捗 -->
         <StackPanel Grid.Row="5" Spacing="6">

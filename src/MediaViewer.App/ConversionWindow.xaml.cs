@@ -42,12 +42,27 @@ public sealed partial class ConversionWindow : Window
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         if (File.Exists(icon)) AppWindow.SetIcon(icon);
         var scale = GetDpiForWindow(Microsoft.UI.Win32Interop.GetWindowFromWindowId(AppWindow.Id)) / 96.0;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(640 * scale), (int)(620 * scale)));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(680 * scale), (int)(620 * scale)));
         AppWindow.Closing += OnWindowClosing;
+        // 輪郭をなぞる作り方は SVG の部品（mvsvg.dll）を使うため、部品がなければ埋め込みだけにする
+        _svgMethods = SvgDocument.IsAvailable ? AllSvgMethods : AllSvgMethods.Where(m => m.Method == SvgExportMethod.Embed).ToArray();
+        MethodBox.ItemsSource = _svgMethods.Select(m => m.Label).ToList();
+        MethodBox.SelectedIndex = 0;
 
         if (inputPath is not null) _ = SetInputAsync(inputPath);
         else StatusText.Text = "変換するファイルを選んでください。";
     }
+
+    /// <summary>画像を SVG にするときの作り方と、その表示名（仕様決定事項 D25）。</summary>
+    private static readonly (SvgExportMethod Method, string Label)[] AllSvgMethods =
+    [
+        (SvgExportMethod.Embed, "画像を埋め込む"),
+        (SvgExportMethod.TraceIllustration, "輪郭をなぞる（イラスト）"),
+        (SvgExportMethod.TracePhoto, "輪郭をなぞる（写真）"),
+        (SvgExportMethod.TraceMonochrome, "輪郭をなぞる（白黒）"),
+    ];
+
+    private readonly (SvgExportMethod Method, string Label)[] _svgMethods;
 
     /// <summary>入力ファイルを差し替える（変換中は受け付けない）。</summary>
     public void SetInput(string path)
@@ -62,8 +77,6 @@ public sealed partial class ConversionWindow : Window
         FolderBox.Text = Path.GetDirectoryName(path) ?? "";
         ResetResult();
         StartButton.IsEnabled = false;
-        NoticeList.ItemsSource = null;
-        NoLossText.Visibility = Visibility.Collapsed;
         AnalyzingText.Visibility = Visibility.Visible;
         StatusText.Text = "";
 
@@ -179,12 +192,32 @@ public sealed partial class ConversionWindow : Window
 
     private async void OnFormatChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_input is null || SelectedTarget is not { } target) return;
+        if (_input is null || SelectedTarget is not { } target)
+        {
+            QualityPanel.Visibility = MethodBox.Visibility = Visibility.Collapsed;
+            return;
+        }
+        // JPEG なら品質、SVG なら作り方を選べるようにする（仕様決定事項 D25・D26）
+        QualityPanel.Visibility = target == ConversionFormat.Jpeg ? Visibility.Visible : Visibility.Collapsed;
+        MethodBox.Visibility = target == ConversionFormat.Svg ? Visibility.Visible : Visibility.Collapsed;
         FileNameBox.Text = Path.GetFileName(ConversionPaths.Suggest(_input, target));
         await PrepareAsync(_input, target);
     }
 
-    /// <summary>変換前に入力を調べ、失われるもの・品質が変わるものを表示する（仕様 §9.2）。</summary>
+    private void OnQualityChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        // 画面を作る途中（InitializeComponent の中）でも呼ばれるため、表示の部品がまだないことがある
+        if (QualityText is not null) QualityText.Text = ((int)Math.Round(e.NewValue)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>選んだ JPEG の品質（0～100）。</summary>
+    private int SelectedJpegQuality => (int)Math.Clamp(Math.Round(QualitySlider.Value), 0, 100);
+
+    /// <summary>選んだ SVG の作り方。</summary>
+    private SvgExportMethod SelectedSvgMethod =>
+        MethodBox.SelectedIndex >= 0 && MethodBox.SelectedIndex < _svgMethods.Length ? _svgMethods[MethodBox.SelectedIndex].Method : SvgExportMethod.Embed;
+
+    /// <summary>変換前に入力を調べる（仕様 §9.2）。注意書きは画面に出さない（仕様決定事項 D24）。</summary>
     private async Task PrepareAsync(string input, ConversionFormat target)
     {
         _prepareCts?.Cancel();
@@ -193,31 +226,19 @@ public sealed partial class ConversionWindow : Window
         StartButton.IsEnabled = false;
         ResetResult();
         AnalyzingText.Visibility = Visibility.Visible;
-        NoticeList.ItemsSource = null;
-        NoLossText.Visibility = Visibility.Collapsed;
         StatusText.Text = "";
         try
         {
-            IReadOnlyList<string> notices;
-            bool lossless;
             if (_kind == MediaKind.Image)
             {
                 var svgScale = SelectedSvgScale;
-                var prep = await Task.Run(() => ImageConverter.Prepare(input, target, svgScale, cts.Token), cts.Token);
-                _preparation = prep;
-                notices = prep.Notices;
-                lossless = notices.Count == 0;
+                _preparation = await Task.Run(() => ImageConverter.Prepare(input, target, svgScale, cts.Token), cts.Token);
             }
             else
             {
-                var prep = await MediaConverter.PrepareAsync(_tools!, input, target, cts.Token);
-                _preparation = prep;
-                notices = prep.Notices;
-                lossless = notices.Count == 0 && !prep.Reencodes;
+                _preparation = await MediaConverter.PrepareAsync(_tools!, input, target, cts.Token);
             }
             if (cts.IsCancellationRequested) return;
-            NoticeList.ItemsSource = notices.ToList();
-            NoLossText.Visibility = lossless ? Visibility.Visible : Visibility.Collapsed;
             StartButton.IsEnabled = true;
         }
         catch (OperationCanceledException)
@@ -281,17 +302,18 @@ public sealed partial class ConversionWindow : Window
         _converting = true;
         _convertCts = new CancellationTokenSource();
         SetConvertingUi(true);
-        StatusText.Text = "変換しています...";
+        StatusText.Text = "変換しています";
         var progress = new Progress<double>(p =>
         {
             Progress.Value = p;
-            if (!_convertCts.IsCancellationRequested) StatusText.Text = $"変換しています... {p:P0}";
+            if (!_convertCts.IsCancellationRequested) StatusText.Text = $"変換しています {p:P0}";
         });
         try
         {
             _conversionTask = _preparation switch
             {
-                ImageConversionPreparation img => ImageConverter.ExecuteAsync(img, output, overwrite, _tools, progress, _convertCts.Token),
+                ImageConversionPreparation img => ImageConverter.ExecuteAsync(
+                    img with { JpegQuality = SelectedJpegQuality, SvgMethod = SelectedSvgMethod }, output, overwrite, _tools, progress, _convertCts.Token),
                 MediaConversionPreparation media => MediaConverter.ExecuteAsync(_tools!, media, output, overwrite, progress, _convertCts.Token),
                 _ => Task.CompletedTask,
             };
@@ -302,7 +324,7 @@ public sealed partial class ConversionWindow : Window
         }
         catch (OperationCanceledException)
         {
-            StatusText.Text = "変換をキャンセルしました。途中のファイルは残していません。";
+            StatusText.Text = "変換をキャンセルしました。";
         }
         catch (Exception ex)
         {
@@ -350,7 +372,8 @@ public sealed partial class ConversionWindow : Window
         StartButton.Visibility = converting ? Visibility.Collapsed : Visibility.Visible;
         CancelButton.Visibility = converting ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.IsEnabled = true;
-        FormatBox.IsEnabled = ScaleBox.IsEnabled = BrowseInputButton.IsEnabled = BrowseFolderButton.IsEnabled = !converting;
+        FormatBox.IsEnabled = ScaleBox.IsEnabled = MethodBox.IsEnabled = QualitySlider.IsEnabled = !converting;
+        BrowseInputButton.IsEnabled = BrowseFolderButton.IsEnabled = !converting;
         FolderBox.IsEnabled = FileNameBox.IsEnabled = !converting;
     }
 
@@ -365,7 +388,7 @@ public sealed partial class ConversionWindow : Window
     {
         _convertCts?.Cancel();
         CancelButton.IsEnabled = false;
-        StatusText.Text = "キャンセルしています...";
+        StatusText.Text = "キャンセルしています";
     }
 
     private async void OnWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)

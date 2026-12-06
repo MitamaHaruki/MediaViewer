@@ -23,16 +23,17 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      # SVG の描画用 DLL（mvsvg.dll）。resvg の元のプログラムと Rust のビルド結果は、版と入口のソースが同じなら使い回す
-      - name: SVG 描画部品のキャッシュ
+      # SVG 用の DLL（mvsvg.dll）。crates.io から取った部品と Rust のビルド結果は、部品の一覧（Cargo.lock）と入口のソースが同じなら使い回す
+      - name: SVG 部品のキャッシュ
         uses: actions/cache@v6
         with:
           path: |
-            tools/resvg-dl/download
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
             native/mvsvg/target
           key: mvsvg-${{ runner.os }}-${{ hashFiles('build/resvg/build.ps1', 'native/mvsvg/**', '!native/mvsvg/target/**') }}
 
-      - name: SVG 描画部品（mvsvg.dll）を作成
+      - name: SVG 部品（mvsvg.dll）を作成
         shell: pwsh
         run: ./build/resvg/build.ps1
 

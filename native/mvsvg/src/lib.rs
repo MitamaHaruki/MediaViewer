@@ -1,6 +1,6 @@
-//! メディアビューワーの SVG 描画用 DLL（mvsvg.dll）。
+//! メディアビューワーの SVG 用 DLL（mvsvg.dll）。
 //!
-//! resvg の上に、アプリ（C#）から呼ぶ最小限の入口を用意する。
+//! resvg（SVG の描画）と vtracer（画像の輪郭をなぞって SVG にする）の上に、アプリ（C#）から呼ぶ最小限の入口を用意する。
 //! - 処理はすべて大きなスタックを持つ専用のスレッドで行い、異常（panic）は join で受け止めてエラーの番号で返す。
 //!   深い入れ子の SVG でスタックがあふれてアプリごと落ちることも防ぐ。
 //! - 外部の画像（`<image href="...">`）は、SVG と同じフォルダからの相対的な場所だけを読む。
@@ -8,13 +8,15 @@
 //! - 文字の描画に使うフォントは、最初に必要になったときに一度だけ Windows のフォントを読み込む。
 
 use std::os::windows::ffi::OsStringExt;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use resvg::tiny_skia;
 use resvg::usvg::{self, fontdb, ImageHrefResolver, Options};
 
 /// この DLL の入口の版。入口の形を変えたら上げる（アプリ側で一致を確かめる）。
-const API_VERSION: u32 = 1;
+const API_VERSION: u32 = 2;
 
 /// 処理を行うスレッドのスタックの大きさ（深い入れ子の SVG に備える）。
 const WORKER_STACK: usize = 256 * 1024 * 1024;
@@ -26,6 +28,15 @@ pub const MVSVG_ERR_SIZE: i32 = 3;
 pub const MVSVG_ERR_TOO_MANY_ELEMENTS: i32 = 4;
 pub const MVSVG_ERR_SVGZ: i32 = 5;
 pub const MVSVG_ERR_INTERNAL: i32 = 6;
+pub const MVSVG_ERR_CANCELLED: i32 = 7;
+
+/// 輪郭をなぞる作り方（`mvsvg_trace` の `preset`）。
+pub const MVSVG_TRACE_ILLUSTRATION: i32 = 0;
+pub const MVSVG_TRACE_PHOTO: i32 = 1;
+pub const MVSVG_TRACE_MONOCHROME: i32 = 2;
+
+/// 輪郭をなぞる処理を止めるかを見に行く間隔。
+const CANCEL_POLL: Duration = Duration::from_millis(20);
 
 static FONTS: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
 
@@ -219,4 +230,237 @@ pub unsafe extern "C" fn mvsvg_free(tree: *mut core::ffi::c_void) {
         drop(unsafe { Box::from_raw(addr as *mut usvg::Tree) });
         MVSVG_OK
     });
+}
+
+/// 画像（画素）の輪郭をなぞって図形にし、SVG の文字列を作る（vtracer）。
+///
+/// - `rgba`・`rgba_len`：width×height×4 バイトの画素（sRGB、R・G・B・A の順、アルファは乗算していない値）。
+/// - `preset`：`MVSVG_TRACE_*` のどれか。
+/// - `svg_width`・`svg_height`：SVG に書く大きさ（元の画像の大きさ）。なぞる画像を縮小した場合も、元の大きさで表示されるよう
+///   viewBox に画素の大きさを書く。
+/// - `cancel`：0 以外になったら途中でやめる（呼び出し側が別のスレッドから書く）。NULL ならやめない。
+/// - `progress`：進み具合を 0～1000 で書く。NULL なら書かない。
+/// - `out_svg`・`out_len`：SVG（UTF-8）。`mvsvg_free_bytes` で解放する。
+///
+/// `cancel`・`progress` は 4 バイト境界にそろえ、この関数が戻るまで保つこと。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mvsvg_trace(
+    rgba: *const u8,
+    rgba_len: usize,
+    width: u32,
+    height: u32,
+    preset: i32,
+    svg_width: u32,
+    svg_height: u32,
+    cancel: *const i32,
+    progress: *mut i32,
+    out_svg: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if rgba.is_null() || out_svg.is_null() || out_len.is_null() || width == 0 || height == 0 || svg_width == 0 || svg_height == 0 {
+        return MVSVG_ERR_ARGUMENT;
+    }
+    if !matches!(preset, MVSVG_TRACE_ILLUSTRATION | MVSVG_TRACE_PHOTO | MVSVG_TRACE_MONOCHROME) {
+        return MVSVG_ERR_ARGUMENT;
+    }
+    let expected = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
+    if expected != Some(rgba_len) {
+        return MVSVG_ERR_ARGUMENT;
+    }
+    let align = core::mem::align_of::<i32>();
+    if (!cancel.is_null() && cancel as usize % align != 0) || (!progress.is_null() && progress as usize % align != 0) {
+        return MVSVG_ERR_ARGUMENT;
+    }
+    unsafe {
+        *out_svg = core::ptr::null_mut();
+        *out_len = 0;
+    }
+    // 呼び出し側の領域は、この関数の中でだけ使う（別スレッドへは複製と番地を渡し、戻る前に join する）
+    let mut pixels = unsafe { std::slice::from_raw_parts(rgba, rgba_len) }.to_vec();
+    let cancel_addr = cancel as usize;
+    let progress_addr = progress as usize;
+
+    let result: Arc<std::sync::Mutex<Option<Box<[u8]>>>> = Arc::new(std::sync::Mutex::new(None));
+    let slot = result.clone();
+    let code = run(move || {
+        let token = vtracer::CancelToken::new();
+        let finished = AtomicBool::new(false);
+        let cancel_flag = (cancel_addr != 0).then(|| unsafe { AtomicI32::from_ptr(cancel_addr as *mut i32) });
+        let progress_out = (progress_addr != 0).then(|| unsafe { AtomicI32::from_ptr(progress_addr as *mut i32) });
+
+        if preset == MVSVG_TRACE_MONOCHROME {
+            // 白黒は透明を考えずに明るさだけで分けるため、透明な部分を白にしてから渡す（透明が黒くならないように）
+            composite_on_white(&mut pixels);
+        }
+        let img = vtracer::ColorImage { pixels, width: width as usize, height: height as usize };
+        let config = vtracer::Config::from_preset(match preset {
+            MVSVG_TRACE_PHOTO => vtracer::Preset::Photo,
+            MVSVG_TRACE_MONOCHROME => vtracer::Preset::Bw,
+            _ => vtracer::Preset::Poster,
+        });
+        let pipeline = match config.build() {
+            Ok(p) => p,
+            Err(_) => return MVSVG_ERR_INTERNAL,
+        };
+
+        let traced = std::thread::scope(|scope| {
+            // 呼び出し側の「やめる」の印を見張り、vtracer の中断の印へ伝える
+            if let Some(flag) = cancel_flag {
+                let token = token.clone();
+                let finished = &finished;
+                scope.spawn(move || {
+                    while !finished.load(Ordering::Acquire) {
+                        if flag.load(Ordering::Relaxed) != 0 {
+                            token.cancel();
+                            break;
+                        }
+                        std::thread::sleep(CANCEL_POLL);
+                    }
+                });
+            }
+            let mut on_progress = |p: vtracer::Progress| {
+                if let Some(out) = progress_out {
+                    // 時間の大半は色分け（Segment）にかかる
+                    let (start, span) = match p.phase {
+                        vtracer::Phase::Segment => (0.0, 0.85),
+                        vtracer::Phase::Compose => (0.85, 0.12),
+                        vtracer::Phase::Optimize => (0.97, 0.03),
+                    };
+                    out.store(((start + span * p.fraction) * 1000.0).round() as i32, Ordering::Relaxed);
+                }
+            };
+            let doc = pipeline.run_with_progress(&img, &token, &mut on_progress);
+            finished.store(true, Ordering::Release);
+            doc
+        });
+
+        let doc = match traced {
+            Ok(doc) => doc,
+            Err(vtracer::Error::Cancelled) => return MVSVG_ERR_CANCELLED,
+            Err(vtracer::Error::EmptyImage) => return MVSVG_ERR_ARGUMENT,
+            Err(_) => return MVSVG_ERR_INTERNAL,
+        };
+        let svg = pipeline.writer.write(&doc);
+        let Some(svg) = set_display_size(&svg, doc.width, doc.height, svg_width, svg_height) else {
+            return MVSVG_ERR_INTERNAL;
+        };
+        *slot.lock().unwrap() = Some(svg.into_bytes().into_boxed_slice());
+        MVSVG_OK
+    });
+
+    let bytes = result.lock().ok().and_then(|mut g| g.take());
+    match (code, bytes) {
+        (MVSVG_OK, Some(bytes)) => {
+            let len = bytes.len();
+            unsafe {
+                *out_svg = Box::into_raw(bytes) as *mut u8;
+                *out_len = len;
+            }
+            MVSVG_OK
+        }
+        (MVSVG_OK, None) => MVSVG_ERR_INTERNAL,
+        (other, _) => other,
+    }
+}
+
+/// `mvsvg_trace` が返した SVG の領域を解放する。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mvsvg_free_bytes(data: *mut u8, len: usize) {
+    if data.is_null() {
+        return;
+    }
+    drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(data, len)) });
+}
+
+/// 透明な部分を白で合成し、不透明にする（R・G・B・A の順、アルファは乗算していない値）。
+fn composite_on_white(pixels: &mut [u8]) {
+    for p in pixels.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        if a == 255 {
+            continue;
+        }
+        for c in &mut p[..3] {
+            *c = ((*c as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
+        }
+        p[3] = 255;
+    }
+}
+
+/// vtracer が書いた SVG の開始タグを、表示の大きさ（width・height）と画素の座標（viewBox）を持つものに置き換える。
+fn set_display_size(svg: &str, traced_width: u32, traced_height: u32, svg_width: u32, svg_height: u32) -> Option<String> {
+    let original = format!(
+        "<svg version=\"1.1\" xmlns=\"http://www.w3.org/2000/svg\" width=\"{traced_width}\" height=\"{traced_height}\">"
+    );
+    let index = svg.find(&original)?;
+    let replaced = format!(
+        "<svg version=\"1.1\" xmlns=\"http://www.w3.org/2000/svg\" width=\"{svg_width}\" height=\"{svg_height}\" viewBox=\"0 0 {traced_width} {traced_height}\">"
+    );
+    let mut out = String::with_capacity(svg.len() + 32);
+    out.push_str(&svg[..index]);
+    out.push_str(&replaced);
+    out.push_str(&svg[index + original.len()..]);
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_size_adds_view_box() {
+        let svg = "<?xml version=\"1.0\"?>\n<svg version=\"1.1\" xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"5\">\n</svg>\n";
+        let out = set_display_size(svg, 10, 5, 40, 20).unwrap();
+        assert!(out.contains("width=\"40\" height=\"20\" viewBox=\"0 0 10 5\""));
+        assert!(out.ends_with("</svg>\n"));
+    }
+
+    #[test]
+    fn composite_turns_transparent_white() {
+        let mut px = [0u8, 0, 0, 0, 0, 0, 0, 255, 200, 100, 0, 128];
+        composite_on_white(&mut px);
+        assert_eq!(&px[..4], &[255, 255, 255, 255]);
+        assert_eq!(&px[4..8], &[0, 0, 0, 255]);
+        assert_eq!(px[11], 255);
+    }
+
+    #[test]
+    fn trace_makes_svg() {
+        // 白地に赤い四角
+        let (w, h) = (32u32, 32u32);
+        let mut px = vec![255u8; (w * h * 4) as usize];
+        for y in 8..24 {
+            for x in 8..24 {
+                let i = ((y * w + x) * 4) as usize;
+                px[i..i + 4].copy_from_slice(&[255, 0, 0, 255]);
+            }
+        }
+        let cancel = AtomicI32::new(0);
+        let progress = AtomicI32::new(0);
+        let mut out: *mut u8 = core::ptr::null_mut();
+        let mut len = 0usize;
+        let code = unsafe {
+            mvsvg_trace(px.as_ptr(), px.len(), w, h, MVSVG_TRACE_ILLUSTRATION, 64, 64, cancel.as_ptr(), progress.as_ptr(), &mut out, &mut len)
+        };
+        assert_eq!(code, MVSVG_OK);
+        let svg = std::str::from_utf8(unsafe { std::slice::from_raw_parts(out, len) }).unwrap().to_string();
+        unsafe { mvsvg_free_bytes(out, len) };
+        assert!(svg.contains("viewBox=\"0 0 32 32\""), "{svg}");
+        assert!(svg.contains("<path"), "{svg}");
+        assert_eq!(progress.load(Ordering::Relaxed), 1000);
+    }
+
+    #[test]
+    fn trace_can_be_cancelled() {
+        let (w, h) = (16u32, 16u32);
+        let px = vec![128u8; (w * h * 4) as usize];
+        let cancel = AtomicI32::new(1);
+        let mut out: *mut u8 = core::ptr::null_mut();
+        let mut len = 0usize;
+        // 小さな画像はすぐに終わることもあるため、中断か完了のどちらかになる
+        let code = unsafe {
+            mvsvg_trace(px.as_ptr(), px.len(), w, h, MVSVG_TRACE_PHOTO, w, h, cancel.as_ptr(), core::ptr::null_mut(), &mut out, &mut len)
+        };
+        assert!(code == MVSVG_ERR_CANCELLED || code == MVSVG_OK, "{code}");
+        unsafe { mvsvg_free_bytes(out, len) };
+    }
 }

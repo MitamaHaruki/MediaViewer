@@ -1,5 +1,6 @@
 using MediaViewer.Imaging.Color;
 using MediaViewer.Imaging.Decoding;
+using SharpGen.Runtime;
 using Vortice.WIC;
 using PixelFormat = Vortice.WIC.PixelFormat;
 
@@ -41,8 +42,13 @@ public static partial class ImageConverter
         return RenderSrgb(wic, decoder, frame, info, maxDimension, cancellationToken);
     }
 
+    /// <summary>
+    /// 画像を sRGB の画素にする。outputFormat の既定は 32bppPBGRA（BGRA の順、アルファ乗算済み）。
+    /// 輪郭をなぞる処理には 32bppRGBA（R・G・B・A の順、アルファは乗算していない値）を使う。
+    /// crop があれば、向きを補正した後の範囲 crop だけを取り出す（縮小しないときだけ使う）。
+    /// </summary>
     private static SrgbBitmap RenderSrgb(IWICImagingFactory wic, IWICBitmapDecoder decoder, IWICBitmapFrameDecode frame, SourceInfo info,
-        int maxDimension, CancellationToken cancellationToken)
+        int maxDimension, CancellationToken cancellationToken, Guid? outputFormat = null, PixelRect? crop = null)
     {
         if (info.Color.IsHdr) throw new NotSupportedException("HDR 画像は印刷・サムネイルに対応していません。");
         cancellationToken.ThrowIfCancellationRequested();
@@ -72,10 +78,15 @@ public static partial class ImageConverter
                 rotator.Initialize(source, ToWicTransform(info.Orientation));
                 source = rotator;
             }
+            if (crop is { } r)
+            {
+                if (scale < 1) throw new ArgumentException("縮小する場合は切り抜けません。", nameof(crop));
+                source = Clip(wic, source, r, owned);
+            }
 
             var converter = wic.CreateFormatConverter();
             owned.Add(converter);
-            converter.Initialize(source, PixelFormat.Format32bppPBGRA, BitmapDitherType.None, null, 0, BitmapPaletteType.Custom);
+            converter.Initialize(source, outputFormat ?? PixelFormat.Format32bppPBGRA, BitmapDitherType.None, null, 0, BitmapPaletteType.Custom);
             var size = converter.Size;
             var pixels = new byte[size.Width * size.Height * 4];
             cancellationToken.ThrowIfCancellationRequested();
@@ -94,5 +105,52 @@ public static partial class ImageConverter
         owned.Add(scaler);
         scaler.Initialize(source, (uint)width, (uint)height, BitmapInterpolationMode.HighQualityCubic);
         return scaler;
+    }
+
+    /// <summary>
+    /// 画像の範囲 crop（向きを補正した後の画素の座標）を、sRGB の PNG にする（トリミングのクリップボードへのコピー、仕様決定事項 D27）。
+    /// 色の情報（ICC）を読まない貼り付け先でも同じ色に見えるよう、sRGB の画素にして色の情報は付けない。
+    /// </summary>
+    public static byte[] EncodeCroppedSrgbPng(string path, PixelRect crop, CancellationToken cancellationToken)
+    {
+        using var wic = new IWICImagingFactory();
+        SrgbBitmap bitmap;
+        using (var decoder = wic.CreateDecoderFromFileName(path, FileAccess.Read, DecodeOptions.CacheOnDemand))
+        using (var frame = decoder.GetFrame(0))
+        {
+            var info = Inspect(wic, decoder, frame, path);
+            var (w, h) = info.Orientation.SwapsAxes() ? (info.Height, info.Width) : (info.Width, info.Height);
+            if (crop.X < 0 || crop.Y < 0 || crop.Width < 1 || crop.Height < 1 || (long)crop.X + crop.Width > w || (long)crop.Y + crop.Height > h)
+                throw new ArgumentOutOfRangeException(nameof(crop), crop, "切り抜く範囲が画像の外にはみ出しています。");
+            bitmap = RenderSrgb(wic, decoder, frame, info, Math.Max(info.Width, info.Height), cancellationToken, PixelFormat.Format32bppBGRA, crop);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var opaque = true;
+        for (var i = 3; i < bitmap.Pixels.Length; i += 4)
+        {
+            if (bitmap.Pixels[i] != 255)
+            {
+                opaque = false;
+                break;
+            }
+        }
+        using var source = wic.CreateBitmapFromMemory((uint)bitmap.Width, (uint)bitmap.Height, PixelFormat.Format32bppBGRA, bitmap.Pixels, (uint)bitmap.Stride);
+        using var output = new MemoryStream();
+        using (var encoder = wic.CreateEncoder(ContainerFormatGuids.Png, output, BitmapEncoderCacheOption.NoCache))
+        using (var frameEncode = encoder.CreateNewFrame(out var props))
+        {
+            frameEncode.Initialize(props);
+            props.Dispose();
+            frameEncode.SetSize((uint)bitmap.Width, (uint)bitmap.Height);
+            var format = opaque ? PixelFormat.Format24bppBGR : PixelFormat.Format32bppBGRA;
+            frameEncode.SetPixelFormat(ref format);
+            using var converter = wic.CreateFormatConverter();
+            converter.Initialize(source, format, BitmapDitherType.None, null, 0, BitmapPaletteType.Custom);
+            frameEncode.WriteSource(converter).CheckError();
+            frameEncode.Commit();
+            encoder.Commit();
+        }
+        return output.ToArray();
     }
 }

@@ -1,8 +1,9 @@
-# メディアビューワーの SVG 描画用 DLL（mvsvg.dll）。
-# resvg（MIT / Apache-2.0）の上に、アプリから使う最小限の入口だけを用意する。
-# - 描画中の異常（panic）はすべて受け止めて、エラーの番号で返す（アプリを道連れに落とさない）
+# メディアビューワーの SVG 用 DLL（mvsvg.dll）。
+# resvg（MIT / Apache-2.0）で SVG を描き、vtracer（MIT / Apache-2.0）で画像の輪郭をなぞって SVG にする。
+# アプリから使う最小限の入口だけを用意する。
+# - 処理中の異常（panic）はすべて受け止めて、エラーの番号で返す（アプリを道連れに落とさない）
 # - SVG から読む外部の画像は、SVG と同じフォルダからの相対的な場所だけにする（ネットワーク上の場所は読まない）
-# 作り方は build/resvg/build.ps1 を参照。resvg の元のプログラムは tools/resvg-dl/src に展開する（Git の対象外）。
+# 部品は crates.io から取り、Cargo.lock に記録した版とチェックサムで照合する（作り方は build/resvg/build.ps1）。
 [package]
 name = "mvsvg"
 version = "1.0.0"
@@ -16,7 +17,8 @@ path = "src/lib.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-resvg = { path = "../../tools/resvg-dl/src/resvg-0.50.0/crates/resvg", default-features = false, features = ["svgz", "text", "system-fonts", "memmap-fonts", "raster-images"] }
+resvg = { version = "=0.50.0", default-features = false, features = ["svgz", "text", "system-fonts", "memmap-fonts", "raster-images"] }
+vtracer = { version = "=1.0.0", default-features = false }
 
 [profile.release]
 opt-level = 3

@@ -55,8 +55,8 @@ jobs:
           if ($expected -ne $actual) { throw "FFmpeg のハッシュ値が一致しません" }
           Expand-Archive "ffmpeg-dl/$env:FFMPEG_PACKAGE.zip" -DestinationPath ffmpeg-dl
 
-      # SVG の描画用 DLL。リリースではキャッシュを使わず、resvg の元のプログラム（SHA-256 で照合）から毎回作る
-      - name: SVG 描画部品（mvsvg.dll）を作成
+      # SVG 用の DLL。リリースではキャッシュを使わず、crates.io の部品（Cargo.lock のチェックサムで照合）から毎回作る
+      - name: SVG 部品（mvsvg.dll）を作成
         shell: pwsh
         run: ./build/resvg/build.ps1
 

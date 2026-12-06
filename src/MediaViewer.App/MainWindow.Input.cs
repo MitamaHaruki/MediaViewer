@@ -191,6 +191,9 @@ public sealed partial class MainWindow
 
         switch (e.Key)
         {
+            case VirtualKey.Escape when _cropping:
+                EndCrop();
+                break;
             case VirtualKey.O when ctrl:
                 _ = PickAndOpenAsync();
                 break;

@@ -86,7 +86,7 @@ public sealed partial class MainWindow
                 return;
             }
             var progress = userInitiated ? new Progress<double>(ReportUpdateProgress) : null;
-            if (userInitiated) ShowUpdateBar("更新を確認しています...", "", InfoBarSeverity.Informational, progress: -1);
+            if (userInitiated) ShowUpdateBar("更新を確認しています", "", InfoBarSeverity.Informational, progress: -1);
             var result = await Task.Run(() => updates.CheckAsync(progress, forceDownload: false, CancellationToken.None));
 
             if (result.Status == UpdateCheckStatus.UpToDate)
@@ -138,7 +138,7 @@ public sealed partial class MainWindow
         _updateBusy = true;
         try
         {
-            ShowUpdateBar($"バージョン {release.Version} をダウンロードしています...", "", InfoBarSeverity.Informational, progress: 0);
+            ShowUpdateBar($"バージョン {release.Version} をダウンロードしています", "", InfoBarSeverity.Informational, progress: 0);
             var progress = new Progress<double>(ReportUpdateProgress);
             await Task.Run(() => updates.DownloadAsync(release, progress, CancellationToken.None));
             if (updates.FindPending() is { } pending)
@@ -343,9 +343,7 @@ public sealed partial class MainWindow
         panel.Children.Add(applyMode);
         panel.Children.Add(new TextBlock
         {
-            Text = $"現在のバージョン：{_updates?.CurrentVersion}\n最後に確認した日時：{lastChecked}\n\n" +
-                   "更新は GitHub Releases から取得し、署名を確認してから適用します。" +
-                   "メディアビューワーは Program Files にインストールされるため、更新の適用時に管理者権限の確認（ユーザーアカウント制御）が表示されます。",
+            Text = $"現在のバージョン：{_updates?.CurrentVersion}\n最後に確認した日時：{lastChecked}",
             TextWrapping = TextWrapping.Wrap,
             Opacity = 0.75,
         });
@@ -440,7 +438,7 @@ public sealed partial class MainWindow
         if (_updateProgress is not { } bar) return;
         bar.IsIndeterminate = false;
         bar.Value = value;
-        if (value > 0 && value < 1) UpdateBar.Title = $"更新ファイルをダウンロードしています... {value:P0}";
+        if (value > 0 && value < 1) UpdateBar.Title = $"更新ファイルをダウンロードしています {value:P0}";
     }
 
     private void OnUpdateBarClosed(InfoBar sender, InfoBarClosedEventArgs args) => _updateProgress = null;

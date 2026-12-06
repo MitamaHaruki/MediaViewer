@@ -34,6 +34,8 @@ public sealed partial class MainWindow
         CtxSidebar.IsChecked = _sidebarOpen;
         CtxFullScreen.IsChecked = _isFullScreen;
         CtxPrint.IsEnabled = CanPrint;
+        CtxCrop.IsEnabled = _cropping || CanCrop;
+        CtxCrop.IsChecked = _cropping;
     }
 
     private void OnContextRepeatClick(object sender, RoutedEventArgs e) => SetRepeat(CtxRepeat.IsChecked);

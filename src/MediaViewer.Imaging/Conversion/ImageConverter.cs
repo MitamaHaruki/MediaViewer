@@ -9,7 +9,11 @@ using PixelFormat = Vortice.WIC.PixelFormat;
 
 namespace MediaViewer.Imaging.Conversion;
 
-/// <summary>変換前の調査結果。Notices は変換開始前に利用者へ見せる。SvgScale は SVG を描く倍率（SVG 以外は 1）。</summary>
+/// <summary>
+/// 変換前の調査結果。Notices は失われるもの・品質が変わるもの（画面には出さない。仕様決定事項 D24）。
+/// SvgScale は SVG を描く倍率（SVG 以外は 1）。JpegQuality は JPEG の品質（0～100、仕様決定事項 D26）。
+/// SvgMethod は画像を SVG にするときの作り方（仕様決定事項 D25）。
+/// </summary>
 public sealed record ImageConversionPreparation(
     string InputPath,
     ConversionFormat Target,
@@ -17,7 +21,60 @@ public sealed record ImageConversionPreparation(
     int OutputHeight,
     bool HasTransparency,
     IReadOnlyList<string> Notices,
-    double SvgScale = 1.0);
+    double SvgScale = 1.0)
+{
+    /// <summary>JPEG の品質の初期値。</summary>
+    public const int DefaultJpegQuality = 92;
+
+    private readonly int _jpegQuality = DefaultJpegQuality;
+
+    /// <summary>JPEG の品質（0～100）。</summary>
+    public int JpegQuality
+    {
+        get => _jpegQuality;
+        init => _jpegQuality = value is >= 0 and <= 100 ? value : throw new ArgumentOutOfRangeException(nameof(JpegQuality), value, "JPEG の品質は 0～100 です。");
+    }
+
+    /// <summary>画像を SVG にするときの作り方。</summary>
+    public SvgExportMethod SvgMethod { get; init; } = SvgExportMethod.Embed;
+
+    /// <summary>切り抜く範囲（向きを補正した後の画素の座標）。null なら画像全体（仕様決定事項 D27）。</summary>
+    public PixelRect? Crop { get; init; }
+
+    /// <summary>
+    /// 範囲 crop を切り抜いて保存する準備にする。出力の大きさは切り抜いた大きさになる。
+    /// crop は切り抜く前の出力（向きを補正した画像）の中に収まっていること。
+    /// </summary>
+    public ImageConversionPreparation WithCrop(PixelRect crop)
+    {
+        if (Crop is not null) throw new InvalidOperationException("既に切り抜く範囲が決まっています。");
+        if (crop.X < 0 || crop.Y < 0 || crop.Width < 1 || crop.Height < 1
+            || (long)crop.X + crop.Width > OutputWidth || (long)crop.Y + crop.Height > OutputHeight)
+        {
+            throw new ArgumentOutOfRangeException(nameof(crop), crop, "切り抜く範囲が画像の外にはみ出しています。");
+        }
+        return this with { Crop = crop, OutputWidth = crop.Width, OutputHeight = crop.Height };
+    }
+}
+
+/// <summary>画素の座標の四角形（左上と幅・高さ）。</summary>
+public readonly record struct PixelRect(int X, int Y, int Width, int Height);
+
+/// <summary>画像を SVG にするときの作り方（仕様決定事項 D25）。</summary>
+public enum SvgExportMethod
+{
+    /// <summary>元の画像をそのまま SVG の中に埋め込む（画質は変わらない）。</summary>
+    Embed,
+
+    /// <summary>輪郭をなぞって図形にする（イラスト・図向け）。</summary>
+    TraceIllustration,
+
+    /// <summary>輪郭をなぞって図形にする（写真向け。細かい点を省く）。</summary>
+    TracePhoto,
+
+    /// <summary>輪郭をなぞって図形にする（白と黒の2色）。</summary>
+    TraceMonochrome,
+}
 
 /// <summary>
 /// 画像の形式変換（仕様 §9.2「画像 → 画像」、§5.2-8）。
@@ -27,11 +84,10 @@ public sealed record ImageConversionPreparation(
 /// <item>透過に対応しない形式は白で合成し、事前に通知する。アニメーション・複数ページは最初のフレームのみ。</item>
 /// <item>一時ファイルへ書き、読み戻して確認してから最終名に置き換える。元ファイルは上書きしない。</item>
 /// </list>
-/// WebP の書き出しは FFmpeg（libwebp）を使う（WIC には WebP のエンコーダーがないため）。
+/// WebP の書き出しは FFmpeg（libwebp）を使う（WIC には WebP のエンコーダーがないため）。SVG の書き出しは ImageConverter.SvgExport.cs。
 /// </summary>
 public static partial class ImageConverter
 {
-    private const float JpegQuality = 0.92f;
     private const int WebPLossyQuality = 90;
     private const int WebPMaxDimension = 16383;
     private const int StripBytes = 4 * 1024 * 1024;
@@ -103,18 +159,63 @@ public static partial class ImageConverter
         if (target == ConversionFormat.Gif)
             notices.Add("GIF は 256 色までのため、色数を減らします（色の段差が出る場合があります）。");
         if (target == ConversionFormat.Jpeg)
-            notices.Add("JPEG は非可逆圧縮のため、画質がわずかに劣化します（品質 92 で保存）。");
+            notices.Add("JPEG は非可逆圧縮のため、画質が劣化します。");
         if (target == ConversionFormat.WebP && !losslessSource)
             notices.Add("WebP の非可逆圧縮（品質 90）で保存するため、画質がわずかに劣化します。");
     }
 
-    public static async Task ExecuteAsync(ImageConversionPreparation prep, string outputPath, bool overwrite, FfmpegTools? tools,
+    public static Task ExecuteAsync(ImageConversionPreparation prep, string outputPath, bool overwrite, FfmpegTools? tools,
         IProgress<double>? progress, CancellationToken cancellationToken)
     {
         if (ConversionPaths.IsSameFile(prep.InputPath, outputPath))
             throw new InvalidOperationException("元のファイルは上書きできません。別の名前か保存先を指定してください。");
         if (!overwrite && File.Exists(outputPath))
             throw new IOException("同じ名前のファイルが既にあります。");
+        return WriteAsync(prep, outputPath, overwrite, tools, progress, cancellationToken);
+    }
+
+    /// <summary>
+    /// 切り抜いた画像で元のファイルを置き換える（トリミングの上書き保存、仕様決定事項 D27）。
+    /// 同じフォルダの一時ファイルへ書いて読み戻して確かめてから置き換えるため、途中で失敗しても元のファイルは壊れない。
+    /// 複数フレームの画像は、2枚目以降が失われるため置き換えない。
+    /// </summary>
+    public static Task ReplaceOriginalAsync(ImageConversionPreparation prep, FfmpegTools? tools, CancellationToken cancellationToken)
+    {
+        if (prep.Crop is null) throw new InvalidOperationException("切り抜く範囲が決まっていません。");
+        if (ConversionFormats.FromPath(prep.InputPath) != prep.Target)
+            throw new InvalidOperationException("元のファイルと同じ形式でなければ上書きできません。");
+        if (!CanOverwriteWithSameFormat(prep.InputPath))
+            throw new NotSupportedException("この画像は上書き保存できません。名前を付けて保存してください。");
+        return WriteAsync(prep, prep.InputPath, overwrite: true, tools, progress: null, cancellationToken);
+    }
+
+    /// <summary>
+    /// 切り抜いた画像で元のファイルを上書きできるか。WIC か FFmpeg で書ける形式（PNG・JPEG・BMP・GIF・TIFF・WebP）の、
+    /// 1枚だけの画像に限る（複数フレームは2枚目以降が失われるため）。
+    /// </summary>
+    public static bool CanOverwriteWithSameFormat(string path)
+    {
+        if (ConversionFormats.FromPath(path) is not (ConversionFormat.Png or ConversionFormat.Jpeg or ConversionFormat.Bmp
+            or ConversionFormat.Gif or ConversionFormat.Tiff or ConversionFormat.WebP))
+        {
+            return false;
+        }
+        try
+        {
+            using var wic = new IWICImagingFactory();
+            using var decoder = wic.CreateDecoderFromFileName(path, FileAccess.Read, DecodeOptions.CacheOnDemand);
+            return decoder.FrameCount == 1;
+        }
+        catch (SharpGenException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>一時ファイルへ書き、読み戻して確かめてから outputPath に置く（overwrite なら既にあるファイルを置き換える）。</summary>
+    private static async Task WriteAsync(ImageConversionPreparation prep, string outputPath, bool overwrite, FfmpegTools? tools,
+        IProgress<double>? progress, CancellationToken cancellationToken)
+    {
         if (prep.Target == ConversionFormat.WebP && tools is null)
             throw new NotSupportedException("WebP の保存に必要な FFmpeg が見つかりません。");
 
@@ -124,6 +225,10 @@ public static partial class ImageConverter
             if (prep.Target == ConversionFormat.WebP)
             {
                 await EncodeWebPAsync(prep, temp, tools!, progress, cancellationToken);
+            }
+            else if (prep.Target == ConversionFormat.Svg)
+            {
+                await ExportSvgAsync(prep, temp, progress, cancellationToken);
             }
             else
             {
@@ -239,7 +344,7 @@ public static partial class ImageConverter
     /// 出力用の画素ソースを組み立てる。戻り値の Owned は呼び出し側で破棄する。
     /// </summary>
     private static (IWICBitmapSource Source, byte[]? Icc, bool KeepCmyk, List<IDisposable> Owned) BuildSource(
-        IWICImagingFactory wic, IWICBitmapFrameDecode frame, SourceInfo info, ConversionFormat target)
+        IWICImagingFactory wic, IWICBitmapFrameDecode frame, SourceInfo info, ConversionFormat target, PixelRect? crop = null)
     {
         var owned = new List<IDisposable>();
         IWICBitmapSource source = frame;
@@ -275,7 +380,17 @@ public static partial class ImageConverter
             rotator.Initialize(source, ToWicTransform(info.Orientation));
             source = rotator;
         }
+        if (crop is { } r) source = Clip(wic, source, r, owned);
         return (source, icc, keepCmyk, owned);
+    }
+
+    /// <summary>画素 source の範囲 r だけを取り出す（向きの補正の後に使い、表示と同じ座標で切り抜く）。</summary>
+    private static IWICBitmapSource Clip(IWICImagingFactory wic, IWICBitmapSource source, PixelRect r, List<IDisposable> owned)
+    {
+        var clipper = wic.CreateBitmapClipper();
+        owned.Add(clipper);
+        clipper.Initialize(source, new Vortice.Mathematics.RectI(r.X, r.Y, r.Width, r.Height));
+        return clipper;
     }
 
     private static IWICBitmapSource Transform(IWICImagingFactory wic, IWICBitmapSource source, byte[] from, byte[] to, bool highBitDepth, List<IDisposable> owned)
@@ -330,7 +445,7 @@ public static partial class ImageConverter
         using var decoder = wic.CreateDecoderFromFileName(prep.InputPath, FileAccess.Read, DecodeOptions.CacheOnDemand);
         using var frame = decoder.GetFrame(0);
         var info = Inspect(wic, decoder, frame, prep.InputPath);
-        var (source, icc, keepCmyk, owned) = BuildSource(wic, frame, info, prep.Target);
+        var (source, icc, keepCmyk, owned) = BuildSource(wic, frame, info, prep.Target, prep.Crop);
         try
         {
             var high = info.IsHighBitDepth && CanHoldHighBitDepth(prep.Target) && !keepCmyk;
@@ -371,7 +486,7 @@ public static partial class ImageConverter
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         using var encoder = wic.CreateEncoder(Container(target), stream, BitmapEncoderCacheOption.NoCache);
         using var frameEncode = encoder.CreateNewFrame(out var props);
-        if (target == ConversionFormat.Jpeg) props.Set("ImageQuality", JpegQuality);
+        if (target == ConversionFormat.Jpeg) props.Set("ImageQuality", prep.JpegQuality / 100f);
         if (target == ConversionFormat.Tiff) props.Set("TiffCompressionMethod", (byte)4); // LZW（可逆）
         frameEncode.Initialize(props);
         props.Dispose();
@@ -509,7 +624,7 @@ public static partial class ImageConverter
                     var frame = decoder.GetFrame(0);
                     owned.Add(frame);
                     var info = Inspect(wic, decoder, frame, prep.InputPath);
-                    (source, outIcc, _, var built) = BuildSource(wic, frame, info, prep.Target);
+                    (source, outIcc, _, var built) = BuildSource(wic, frame, info, prep.Target, prep.Crop);
                     owned.AddRange(built);
                     hasTransparency = prep.HasTransparency;
                 }
@@ -556,6 +671,11 @@ public static partial class ImageConverter
     /// <summary>書き出したファイルを読み戻し、寸法が正しいことを確認する（壊れた出力を完成扱いにしない）。</summary>
     private static void Verify(string path, ImageConversionPreparation prep)
     {
+        if (prep.Target == ConversionFormat.Svg)
+        {
+            VerifySvg(path, prep);
+            return;
+        }
         try
         {
             using var wic = new IWICImagingFactory();

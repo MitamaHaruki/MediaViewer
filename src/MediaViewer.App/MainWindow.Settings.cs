@@ -222,12 +222,6 @@ public sealed partial class MainWindow
         var panel = new StackPanel { Spacing = 16, MinWidth = 360 };
         panel.Children.Add(seek);
         panel.Children.Add(interval);
-        panel.Children.Add(new TextBlock
-        {
-            Text = "音量・ミュート・前後移動の対象・ウィンドウの位置は自動で保存されます。",
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75,
-        });
         panel.Children.Add(openFolder);
 
         var dialog = new ContentDialog

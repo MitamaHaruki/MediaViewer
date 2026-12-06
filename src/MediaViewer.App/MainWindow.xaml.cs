@@ -91,6 +91,7 @@ public sealed partial class MainWindow : Window
         InitializeUpdates();
         InitializeAutoPlay();
         InitializeSidebar(settings.SidebarOpen, settings.SidebarLayout);
+        InitializeCrop();
         TraceRootInput();
         UpdateUi();
     }
@@ -201,6 +202,7 @@ public sealed partial class MainWindow : Window
     private void ReleaseGraphics()
     {
         _openCts?.Cancel();
+        EndCrop();
         try { CloseSvgDetail(); } catch (Exception) { }
         try { _renderer?.SetContent(null, SourceColor.Srgb, Matrix3x2.Identity); } catch (Exception) { }
         _playback?.Dispose();
@@ -255,6 +257,7 @@ public sealed partial class MainWindow : Window
         var s = RenderPanel.CompositionScaleX;
         _renderer.SetView((float)(_viewport.Scale * s), (float)(_viewport.OffsetX * s), (float)(_viewport.OffsetY * s));
         UpdateSvgDetail();
+        UpdateCropOverlay();
         var start = PerfTrace.Enabled ? Stopwatch.GetTimestamp() : 0;
         _renderer.Render();
         if (PerfTrace.Enabled) PerfTrace.RecordRender(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
@@ -371,6 +374,7 @@ public sealed partial class MainWindow : Window
     /// <summary>表示中のコンテンツを止めて資源を解放する（仕様 §3.3）。</summary>
     private void CloseCurrent()
     {
+        EndCrop();
         CloseSvgDetail();
         _renderer?.SetContent(null, SourceColor.Srgb, Matrix3x2.Identity);
         _playback?.Close();

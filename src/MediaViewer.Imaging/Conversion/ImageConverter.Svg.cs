@@ -34,6 +34,7 @@ public static partial class ImageConverter
     private static ImageConversionPreparation PrepareSvg(string inputPath, ConversionFormat target, double scale, CancellationToken cancellationToken)
     {
         if (!(scale > 0) || !double.IsFinite(scale)) throw new ArgumentOutOfRangeException(nameof(scale));
+        if (target == ConversionFormat.Svg) throw new NotSupportedException("SVG から SVG への変換はできません。");
         using var svg = SvgDocument.Load(inputPath, cancellationToken);
         var (w, h) = svg.PixelSize(scale);
         if (Math.Max(w, h) > MaxSvgOutputSide || (long)w * h > MaxSvgOutputPixels)

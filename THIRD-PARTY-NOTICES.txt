@@ -64,9 +64,16 @@ resvg（SVG の描画。mvsvg.dll に組み込み）
   著作権者: the resvg Authors
   ライセンス: Apache License 2.0 または MIT License（いずれかを選択）
   https://github.com/linebender/resvg
-  mvsvg.dll は resvg の上にメディアビューワー用の入口を加えたもの（ソースは native/mvsvg、作り方は build/resvg）。
-  resvg が使う部品（usvg、tiny-skia、fontdb、roxmltree など。MIT・Apache 2.0・BSD・Zlib・Unicode 等）の
-  一覧とライセンス文は、インストール先の THIRD-PARTY-NOTICES-SVG.txt を参照してください。
+  mvsvg.dll は resvg・vtracer の上にメディアビューワー用の入口を加えたもの（ソースは native/mvsvg、作り方は build/resvg）。
+
+vtracer（画像の輪郭をなぞって SVG にする。mvsvg.dll に組み込み）
+  著作権者: Chris Tsang（visioncortex）
+  ライセンス: MIT License または Apache License 2.0（いずれかを選択）
+  https://github.com/visioncortex/vtracer
+
+  resvg・vtracer が使う部品（usvg、tiny-skia、fontdb、roxmltree、visioncortex、flo_curves など。
+  MIT・Apache 2.0・BSD・Zlib・Unicode 等）の一覧とライセンス文は、インストール先の
+  THIRD-PARTY-NOTICES-SVG.txt を参照してください。
 
 WiX Toolset（インストーラーの画面と処理の一部。インストーラー内に含まれる）
   著作権者: .NET Foundation and contributors

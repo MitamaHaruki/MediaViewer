@@ -1,9 +1,0 @@
-# resvg の元のプログラム（resvg-0.50.0.tar.xz）に同梱された部品だけを使い、ネットワークから取りに行かない
-[source.crates-io]
-replace-with = "vendored-sources"
-
-[source.vendored-sources]
-directory = "../../tools/resvg-dl/src/resvg-0.50.0/vendor"
-
-[net]
-offline = true
