@@ -1,7 +1,7 @@
 namespace MediaViewer.App.SelfTest;
 
 /// <summary>
-/// 自己試験の起動引数。<c>MediaViewer.exe --self-test 出力先 [--only crop,convert] [--monitor top-right]</c>
+/// 自己試験の起動引数。<c>MediaViewer.exe --self-test 出力先 [--only crop,convert,session] [--monitor top-right]</c>
 /// </summary>
 /// <param name="Folder">結果（self-test.txt）・画面写真・試験用の画像を置くフォルダ。設定ファイルもこの中に作る。</param>
 /// <param name="Only">行う試験のまとまり（空ならすべて）。</param>

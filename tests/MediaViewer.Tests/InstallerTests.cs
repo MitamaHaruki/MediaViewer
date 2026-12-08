@@ -39,6 +39,22 @@ public sealed partial class InstallerTests
         }
     }
 
+    /// <summary>セッション（D30）の受付の許可：アプリ本体に、同じネットワークの中から・プライベートのネットワークだけの許可を付ける。</summary>
+    [TestMethod]
+    public void SessionFirewallException_IsLocalSubnetPrivateOnly()
+    {
+        var doc = XDocument.Load(Path.Combine(FindRepositoryRoot(), "installer", "Package.wxs"));
+        XNamespace firewall = "http://wixtoolset.org/schemas/v4/wxs/firewall";
+        var exceptions = doc.Descendants(firewall + "FirewallException").ToList();
+        Assert.HasCount(1, exceptions);
+        var rule = exceptions[0];
+        Assert.AreEqual("MainExe", (string?)rule.Parent?.Attribute("Id"), "アプリ本体のファイルに付ける");
+        Assert.AreEqual("localSubnet", (string?)rule.Attribute("Scope"));
+        Assert.AreEqual("private", (string?)rule.Attribute("Profile"));
+        Assert.AreEqual("tcp", (string?)rule.Attribute("Protocol"));
+        Assert.IsNull(rule.Attribute("Port"), "ポートは決めない（使われていれば次の番号を使うため）");
+    }
+
     [GeneratedRegex(@"^Software\\Classes\\(\.[a-z0-9]+)\\OpenWithProgids$")]
     private static partial Regex OpenWithProgidsKey();
 

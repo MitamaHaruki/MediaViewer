@@ -187,11 +187,14 @@ public sealed partial class MainWindow
         if (current is not null) ActiveSidebarList.ScrollIntoView(current);
     }
 
-    /// <summary>クリックやキー操作で選んだファイルを開く。</summary>
+    /// <summary>
+    /// クリックやキー操作で選んだファイルを開く。セッションにつながっている間（複数選べるとき）は、
+    /// 1 つだけを選んだときに開き、2 つ以上を選んでいる間は表示を変えない（送るファイルを選んでいるため、D30）。
+    /// </summary>
     private void OnSidebarSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingSidebarSelection || sender is not ListViewBase list || list.Visibility != Visibility.Visible) return;
-        if (list.SelectedItem is not SidebarItem item) return;
+        if (list.SelectedItems.Count != 1 || list.SelectedItems[0] is not SidebarItem item) return;
         if (string.Equals(item.FilePath, _currentPath, StringComparison.OrdinalIgnoreCase)) return;
         _ = OpenAsync(item.FilePath);
     }

@@ -48,6 +48,11 @@ SharpGen.Runtime
   ライセンス: MIT License
   https://github.com/SharpGenTools/SharpGenTools
 
+ZXing.Net（セッションの接続用の QR コードの作成と、カメラの映像からの読み取り）
+  著作権者: Michael Jahn と ZXing.Net の作者たち、ZXing の作者たち
+  ライセンス: Apache License 2.0
+  https://github.com/micjahn/ZXing.Net
+
 FFmpeg（変換用の ffmpeg.exe / ffprobe.exe。インストール先の ffmpeg フォルダ）
   メディアビューワー用に必要な機能だけを有効にしてビルドしたもの（ビルド手順は build/ffmpeg）
   ライセンス: GNU General Public License v2 以降（--enable-gpl）

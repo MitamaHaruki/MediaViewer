@@ -8,7 +8,8 @@
   ・利用者の設定（%LocalAppData%\MediaViewer）はインストール先と分け、更新・アンインストールで消さない。
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
 
   <Package Name="メディアビューワー"
            Manufacturer="はるたまプロジェクト"
@@ -63,6 +64,17 @@
                     Name="メディアビューワー"
                     Description="写真・動画・音声のビューワー"
                     WorkingDirectory="INSTALLFOLDER" />
+          <!--
+            セッション（仕様決定事項 D30）でホストになったときに、ゲストからの接続を受けるための許可。
+            同じネットワーク（サブネット）の中から・プライベートのネットワークのときだけ受ける。アンインストールで消える。
+            これがないと、初めて受付を始めたときに Windows の確認が出る（そこで断るとつながらなくなる）
+          -->
+          <fw:FirewallException Id="SessionFirewall"
+                                Name="メディアビューワー（セッション）"
+                                Description="メディアビューワーのセッションで、同じネットワークの中の PC からファイルを受け取るための許可"
+                                Scope="localSubnet"
+                                Profile="private"
+                                Protocol="tcp" />
         </File>
       </Component>
       <Files Include="$(PublishDir)**">

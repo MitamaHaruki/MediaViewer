@@ -46,6 +46,12 @@
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Text="終了" Click="OnExitClick" />
                     </MenuBarItem>
+                    <!-- 同じネットワークの中のもう 1 台とつないで、ファイルを送り合う（仕様決定事項 D30） -->
+                    <MenuBarItem Title="セッション">
+                        <MenuFlyoutItem x:Name="MenuSessionConnect" Text="セッションに接続" Click="OnSessionConnectClick" />
+                        <MenuFlyoutItem x:Name="MenuSessionDisconnect" Text="セッションを切断" IsEnabled="False" Click="OnSessionDisconnectClick" />
+                        <MenuFlyoutItem x:Name="MenuSessionSend" Text="選択中のファイルを送信する" IsEnabled="False" Click="OnSessionSendClick" />
+                    </MenuBarItem>
                     <MenuBarItem Title="表示">
                         <MenuFlyoutItem Text="表示倍率リセット" KeyboardAcceleratorTextOverride="Ctrl+0" Click="OnFitClick" />
                         <MenuFlyoutItem Text="フルスクリーン" KeyboardAcceleratorTextOverride="F11" Click="OnFullScreenClick" />

@@ -92,6 +92,7 @@ public sealed partial class MainWindow : Window
         InitializeAutoPlay();
         InitializeSidebar(settings.SidebarOpen, settings.SidebarLayout);
         InitializeCrop();
+        InitializeSession();
         TraceRootInput();
         UpdateUi();
     }
@@ -626,6 +627,7 @@ public sealed partial class MainWindow : Window
     {
         PerfTrace.Log("ウィンドウを閉じました");
         _volumeSaveTimer?.Stop();
+        CloseSessionOnExit();
         SaveWindowPlacementOnClose();
         _positionTimer.Stop();
         _hideTimer.Stop();

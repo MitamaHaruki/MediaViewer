@@ -25,7 +25,7 @@
   自己試験の結果を書くフォルダ。既定は %TEMP%\MediaViewer-test\self-test-<日時>。
 
 .PARAMETER Only
-  自己試験で行う組（crop・convert）。省略するとすべて行う。
+  自己試験で行う組（crop・convert・session）。省略するとすべて行う。
 
 .PARAMETER Monitor
   自己試験のウィンドウを出す画面（primary・top-right・top-left・bottom-right・bottom-left）。既定は top-right。

@@ -41,6 +41,7 @@ internal sealed partial class SelfTestRunner
     [
         ("crop", "トリミング", CropChecks),
         ("convert", "変換", ConvertChecks),
+        ("session", "セッション", SessionChecks),
     ];
 
     /// <summary>自己試験を行い、不合格がなければ 0、あれば 1 を返す。</summary>

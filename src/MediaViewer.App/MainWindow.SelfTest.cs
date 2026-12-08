@@ -1,4 +1,6 @@
 using MediaViewer.Core.Editing;
+using MediaViewer.Core.Session;
+using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
 
 namespace MediaViewer.App;
@@ -14,6 +16,9 @@ public sealed partial class MainWindow
     private const uint SelfTestPointerId = uint.MaxValue;
 
     private string? _selfTestSavePath;
+
+    /// <summary>セッションで届いたファイルを、保存の画面を出さずに保存するフォルダ（自己試験のときだけ使う）。</summary>
+    private string? _selfTestReceiveFolder;
 
     /// <summary>自己試験の最中か。更新を扱わない・ほかの窓を前面に出さない。</summary>
     internal static bool SelfTestMode { get; set; }
@@ -71,6 +76,18 @@ public sealed partial class MainWindow
 
     /// <summary>次の「名前を付けて保存」で、保存の画面を出さずにこの場所へ保存する（1 回だけ）。</summary>
     internal void SetSelfTestSavePath(string path) => _selfTestSavePath = path;
+
+    internal void SetSelfTestReceiveFolder(string folder) => _selfTestReceiveFolder = folder;
+
+    internal SessionConnectDialog? TestSessionDialog => _sessionDialog;
+
+    internal SessionConnection? TestSession => _session;
+
+    internal bool TestSessionSending => _sessionSending;
+
+    internal ListViewBase TestActiveSidebarList => ActiveSidebarList;
+
+    internal Task TestSendSelectedAsync() => SendSelectedFilesAsync();
 
     private string? TakeSelfTestSavePath()
     {

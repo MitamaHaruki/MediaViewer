@@ -50,8 +50,8 @@ public sealed partial class MainWindow
     /// <summary>自動送りの対象（実行中はその対象、止まっていれば今始めるとしたらの対象）。</summary>
     private NavigationFilter AutoPlayFilter => _autoPlay ? _autoPlayFilter : AutoPlayFilterCandidate;
 
-    /// <summary>今使える（実行中ならその）自動送りの種類。</summary>
-    private AutoPlayMode AvailableAutoPlay => ModeFor(AutoPlayFilter);
+    /// <summary>今使える（実行中ならその）自動送りの種類。セッションにつながっている間は使えない（D30）。</summary>
+    private AutoPlayMode AvailableAutoPlay => _session is not null ? AutoPlayMode.None : ModeFor(AutoPlayFilter);
 
     private static AutoPlayMode ModeFor(NavigationFilter filter) => filter switch
     {
@@ -219,7 +219,9 @@ public sealed partial class MainWindow
         AutoPlayButton.IsChecked = MenuAutoPlay.IsChecked = _autoPlay;
         AutoPlayIcon.Glyph = mode == AutoPlayMode.Continuous ? "" : "";
         MenuAutoPlay.Text = text;
-        ToolTipService.SetToolTip(AutoPlayButton, mode == AutoPlayMode.None
+        ToolTipService.SetToolTip(AutoPlayButton, _session is not null
+            ? "スライドショー・連続再生（セッションに接続している間は使えません）"
+            : mode == AutoPlayMode.None
             ? "スライドショー・連続再生（フォルダが画像だけ・動画だけ・音声だけのとき、または前後移動の対象を「画像のみ」「動画のみ」「音声のみ」にすると使えます）"
             : $"{text} (F5)");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AutoPlayButton, text);
