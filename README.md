@@ -116,6 +116,16 @@ dotnet test tests/MediaViewer.Tests/MediaViewer.Tests.csproj
 
 動画・音声の変換と WebP の保存には FFmpeg（ffmpeg.exe・ffprobe.exe）が必要です。開発中は次のいずれかに置きます：アプリと同じ場所の `ffmpeg` フォルダ、環境変数 `MEDIAVIEWER_FFMPEG_DIR` のフォルダ、またはリポジトリの `tools/ffmpeg-dl`（Git 管理外）。FFmpeg がない環境では、変換の結合テストは結論保留になります。
 
+試験でアプリを起動するとき（手での確認・起動確認）は、`tools/run-test-app.ps1` を使います。ふだんの設定を書き換えないよう、試験用の設定・更新フォルダ（`%TEMP%\MediaViewer-test`）で起動します。開発者の PC では、ほかのアプリの試験とぶつからないよう、起動の前後に「実行中」の印（`tools/test-flag.ps1`）を置いて消します（印のフォルダがない環境では何もしません）。
+
+```powershell
+./tools/run-test-app.ps1
+```
+
+```powershell
+./tools/run-test-app.ps1 -Exe artifacts/publish/MediaViewer.exe -HealthCheck
+```
+
 配布用の発行（アプリ本体は自己完結・トリミング・ReadyToRun、更新プログラムは Native AOT。同梱する FFmpeg のフォルダを指定）：
 
 ```powershell
@@ -150,7 +160,7 @@ MediaViewer.slnx
 ├─ installer/                MSI インストーラー（WiX Toolset v5）
 ├─ native/mvsvg              SVG の部品（resvg で描き、vtracer で画像の輪郭をなぞる Rust の DLL）
 ├─ build/                    発行スクリプト、配布用 FFmpeg・SVG の部品のビルド手順
-└─ tools/                    アイコン生成・リリース署名・ライセンス文（RTF）生成のツール（開発用）
+└─ tools/                    アイコン生成・リリース署名・ライセンス文（RTF）生成のツール、試験用の起動スクリプト（開発用）
 ```
 
 アイコンを差し替えるときは、元画像（`アイコン.png`）を更新して次を実行します。
