@@ -178,6 +178,43 @@ public sealed class SessionTests
         StringAssert.EndsWith(name, ".jpeg");
     }
 
+    // ---- パスワードの自動生成 ----
+
+    [TestMethod]
+    public void 自動生成のパスワードは見間違えにくい文字の8文字()
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            var password = SessionPassword.Generate();
+            Assert.AreEqual(SessionPassword.Length, password.Length);
+            Assert.IsTrue(password.Length >= SessionDefaults.MinPasswordLength, password);
+            Assert.IsTrue(password.All(SessionPassword.Characters.Contains), password);
+            Assert.IsFalse(password.Any("0o1li".Contains), password);
+        }
+    }
+
+    [TestMethod]
+    public void 自動生成のパスワードは毎回変わり文字が偏らない()
+    {
+        var passwords = Enumerable.Range(0, 1000).Select(_ => SessionPassword.Generate()).ToList();
+        Assert.AreEqual(passwords.Count, passwords.Distinct().Count());
+        // 8,000 文字のうち、どの文字も 1 回は出る（31 種類。どれかが出ない見込みは 1 兆分の 1 より小さい）
+        var used = passwords.SelectMany(p => p).Distinct().Count();
+        Assert.AreEqual(SessionPassword.Characters.Length, used);
+    }
+
+    [TestMethod]
+    public async Task 自動生成のパスワードでゲストがつながる()
+    {
+        var password = SessionPassword.Generate();
+        using var host = SessionHost.Start(IPAddress.Loopback, 0);
+        await host.SetPasswordAsync(password);
+        var accept = host.AcceptAsync(_ => true, CancellationToken.None);
+        await using var guest = await SessionClient.ConnectAsync(new IPEndPoint(IPAddress.Loopback, host.Port), SessionSecretKind.Password, password, CancellationToken.None).WaitAsync(Wait);
+        await using var hostSide = await accept.WaitAsync(Wait);
+        Assert.IsTrue(guest.IsOpen && hostSide.IsOpen);
+    }
+
     // ---- QR コード ----
 
     [TestMethod]

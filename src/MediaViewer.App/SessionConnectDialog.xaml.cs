@@ -12,14 +12,14 @@ using Microsoft.UI.Xaml.Media.Imaging;
 namespace MediaViewer.App;
 
 /// <summary>
-/// セッション接続の画面（仕様決定事項 D30）。
+/// セッション接続の画面（仕様決定事項 D30・D31）。
 /// <para>
-/// ホスト：パスワードを入れて「設定」を押すと、ゲストからの接続を待ち始める（この PC のアドレスを示す）。
-/// 「QR作成」を押すと、まだなら待ち始め、パスワードの下に接続用の QR コードを出す（押すたびに作り直す）。
+/// ホスト：パスワードを入れて（「パスワード自動生成」で作ってもよい）、その下の「設定」を押すと、ゲストからの接続を待ち始める
+/// （この PC のアドレスを示す）。「QR作成」を押すと、まだなら待ち始め、ボタンの下に接続用の QR コードを出す（押すたびに作り直す）。
 /// </para>
 /// <para>
-/// ゲスト：ホストの IP アドレスとパスワードを入れて「接続」を押す。カメラがあればアドレスの横にカメラのボタンを出し、
-/// 押すとカメラの映像を出して QR コードを探し、見つけたらそのホストへ接続する。
+/// ゲスト：ホストの IP アドレスとパスワードを入れて「接続」を押す。カメラがあれば、アドレスの上にカメラの選択欄とカメラのボタンを出し、
+/// ボタンを押すと選んだカメラの映像を出して QR コードを探し、見つけたらそのホストへ接続する。映している間にカメラを選び直すと、切り替える。
 /// </para>
 /// つながったら自動で閉じ、<see cref="Connection"/> に相手を入れる。閉じたら受付・接続・カメラはすべてやめる。
 /// </summary>
@@ -33,6 +33,10 @@ public sealed partial class SessionConnectDialog : ContentDialog
     private CancellationTokenSource? _hostCts;
     private CancellationTokenSource? _connectCts;
     private QrCameraScanner? _scanner;
+    private IReadOnlyList<CameraDevice> _cameras = [];
+    /// <summary>カメラを始める・止めるたびに増やす（始めている途中で選び直したり止めたりしたら、始めたものを捨てるため）。</summary>
+    private int _cameraGeneration;
+    private string? _generatedPassword;
     private bool _hostBusy;
     private bool _connecting;
     private bool _closed;
@@ -52,11 +56,18 @@ public sealed partial class SessionConnectDialog : ContentDialog
     /// <summary>今出している QR コードの中身（自己試験用）。</summary>
     internal string? TestQrText { get; private set; }
 
+    /// <summary>カメラの選択欄に並べたカメラ（自己試験用）。</summary>
+    internal IReadOnlyList<CameraDevice> TestCameras => _cameras;
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         UpdateRole();
-        var hasCamera = await QrCameraScanner.HasCameraAsync();
-        if (!_closed) CameraButton.Visibility = hasCamera ? Visibility.Visible : Visibility.Collapsed;
+        var cameras = await QrCameraScanner.FindCamerasAsync();
+        if (_closed) return;
+        _cameras = cameras;
+        CameraPicker.ItemsSource = cameras.Select(c => c.Name).ToList();
+        if (cameras.Count > 0) CameraPicker.SelectedIndex = 0;
+        CameraPicker.Visibility = CameraButton.Visibility = cameras.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---- ホスト・ゲストの切り替え ----
@@ -84,6 +95,29 @@ public sealed partial class SessionConnectDialog : ContentDialog
     }
 
     // ---- ホスト ----
+
+    /// <summary>
+    /// パスワードを作って欄に入れ、ゲストに伝えられるよう文字を見せる。
+    /// 受付はまだ変えない（「設定」か「QR作成」を押すと、このパスワードで待つ）。
+    /// </summary>
+    private void OnGeneratePasswordClick(object sender, RoutedEventArgs e)
+    {
+        var password = SessionPassword.Generate();
+        _generatedPassword = password;
+        HostPasswordBox.Password = password;
+        HostPasswordBox.PasswordRevealMode = PasswordRevealMode.Visible;
+        SetStatus(_host is null
+            ? "パスワードを作りました。「設定」か「QR作成」を押すと、このパスワードで接続を待ち始めます。"
+            : "パスワードを作りました。「設定」を押すと、このパスワードに変わります。");
+    }
+
+    /// <summary>作ったパスワードを書き換えたら、ふだんどおり文字を隠す。</summary>
+    private void OnHostPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (_generatedPassword is null || HostPasswordBox.Password == _generatedPassword) return;
+        _generatedPassword = null;
+        HostPasswordBox.PasswordRevealMode = PasswordRevealMode.Peek;
+    }
 
     private async void OnSetClick(object sender, RoutedEventArgs e) => await StartHostingAsync(createQr: false);
 
@@ -199,7 +233,8 @@ public sealed partial class SessionConnectDialog : ContentDialog
         QrFrame.Visibility = Visibility.Collapsed;
     }
 
-    private void SetHostButtonsEnabled(bool enabled) => SetButton.IsEnabled = QrButton.IsEnabled = enabled;
+    private void SetHostButtonsEnabled(bool enabled) =>
+        SetButton.IsEnabled = QrButton.IsEnabled = GeneratePasswordButton.IsEnabled = enabled;
 
     /// <summary>QR コードを、1 つの点が画面の画素にきっちり合う大きさで描く（にじむと読み取りにくい）。</summary>
     private void ShowQr(string text)
@@ -311,9 +346,12 @@ public sealed partial class SessionConnectDialog : ContentDialog
     };
 
     private void SetGuestInputsEnabled(bool enabled) =>
-        AddressBox.IsEnabled = GuestPasswordBox.IsEnabled = ConnectButton.IsEnabled = CameraButton.IsEnabled = enabled;
+        AddressBox.IsEnabled = GuestPasswordBox.IsEnabled = ConnectButton.IsEnabled = CameraButton.IsEnabled = CameraPicker.IsEnabled = enabled;
 
     // ---- カメラ ----
+
+    private CameraDevice? SelectedCamera =>
+        CameraPicker.SelectedIndex >= 0 && CameraPicker.SelectedIndex < _cameras.Count ? _cameras[CameraPicker.SelectedIndex] : null;
 
     private async void OnCameraClick(object sender, RoutedEventArgs e)
     {
@@ -321,16 +359,30 @@ public sealed partial class SessionConnectDialog : ContentDialog
         else StopCamera();
     }
 
+    /// <summary>映している間に選び直したら、前のカメラを止めてから、選んだカメラに切り替える。</summary>
+    private async void OnCameraPickerChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (CameraButton is null || CameraButton.IsChecked != true || _closed) return;
+        await StopScannerAsync();
+        if (CameraButton.IsChecked == true && !_closed && !IsHost) await StartCameraAsync();
+    }
+
     private async Task StartCameraAsync()
     {
         if (_scanner is not null) return;
+        if (SelectedCamera is not { } camera)
+        {
+            CameraFailed("使うカメラを選んでください。");
+            return;
+        }
+        var generation = ++_cameraGeneration;
         CameraFrame.Visibility = Visibility.Visible;
         _lastQrNotice = null;
         SetStatus("ホストの画面の QR コードを、カメラに写してください。");
         try
         {
-            var scanner = await QrCameraScanner.StartAsync(DispatcherQueue, CameraImage, OnQrText);
-            if (_closed || CameraButton.IsChecked != true || IsHost)
+            var scanner = await QrCameraScanner.StartAsync(DispatcherQueue, CameraImage, camera, OnQrText);
+            if (_closed || generation != _cameraGeneration || CameraButton.IsChecked != true || IsHost)
             {
                 await scanner.DisposeAsync();
                 return;
@@ -340,12 +392,14 @@ public sealed partial class SessionConnectDialog : ContentDialog
         catch (UnauthorizedAccessException ex)
         {
             AppLog.Warn("セッション：カメラを使う許可がありません。", ex);
-            CameraFailed("カメラを使えません。Windows の設定の「プライバシーとセキュリティ → カメラ」で、デスクトップ アプリがカメラを使えるようにしてください。");
+            if (generation == _cameraGeneration)
+                CameraFailed("カメラを使えません。Windows の設定の「プライバシーとセキュリティ → カメラ」で、デスクトップ アプリがカメラを使えるようにしてください。");
         }
         catch (Exception ex)
         {
-            AppLog.Warn("セッション：カメラを始められませんでした。", ex);
-            CameraFailed("カメラを使えませんでした（ほかのアプリが使っている可能性があります）。");
+            AppLog.Warn($"セッション：カメラ（{camera.Name}）を始められませんでした。", ex);
+            if (generation == _cameraGeneration)
+                CameraFailed($"「{camera.Name}」を使えませんでした（ほかのアプリが使っているか、外れている可能性があります）。");
         }
     }
 
@@ -389,10 +443,17 @@ public sealed partial class SessionConnectDialog : ContentDialog
         if (CameraButton is null) return;
         CameraButton.IsChecked = false;
         CameraFrame.Visibility = Visibility.Collapsed;
+        _ = StopScannerAsync();
+    }
+
+    /// <summary>今のカメラを止める（始めている途中のものも、始め終えたら捨てる）。</summary>
+    private Task StopScannerAsync()
+    {
+        _cameraGeneration++;
         CameraImage.Source = null;
         var scanner = _scanner;
         _scanner = null;
-        if (scanner is not null) _ = scanner.DisposeAsync().AsTask();
+        return scanner is null ? Task.CompletedTask : scanner.DisposeAsync().AsTask();
     }
 
     // ---- 共通 ----

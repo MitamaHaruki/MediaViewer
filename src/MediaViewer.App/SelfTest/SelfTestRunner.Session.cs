@@ -15,11 +15,11 @@ using Windows.Foundation;
 namespace MediaViewer.App.SelfTest;
 
 /// <summary>
-/// セッションの試験（仕様決定事項 D30）。試験の窓をホストにしたときとゲストにしたときの両方を、
+/// セッションの試験（仕様決定事項 D30・D31）。試験の窓をホストにしたときとゲストにしたときの両方を、
 /// 相手役を試験の中で動かして確かめる（相手役は同じ通信の部品を使い、同じ PC の中＝ループバックでつなぐ）。
-/// メニュー・接続の画面の並び・誤りの知らせ・QR コード（画面に出たものを読み取る）・接続後のメニューとスライドショーと
-/// サイドバー・1 つずつの送受信・切断の知らせを見る。保存の画面は出さず、決めたフォルダに保存する。
-/// カメラは、利用者の PC のカメラを勝手に点けないよう、ボタンの有無だけを見る。
+/// メニュー・接続の画面の並び・パスワードの自動生成・誤りの知らせ・QR コード（画面に出たものを読み取る）・
+/// 接続後のメニューとスライドショーとサイドバー・1 つずつの送受信・切断の知らせを見る。保存の画面は出さず、決めたフォルダに保存する。
+/// カメラは、利用者の PC のカメラを勝手に点けないよう、選択欄に並ぶカメラとボタンの有無・並びだけを見る。
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -135,13 +135,21 @@ internal sealed partial class SelfTestRunner
         var radios = (BoundsIn(host, root), BoundsIn(guest, root));
         Check(RightOf(radios.Item2, radios.Item1), $"「ホスト」「ゲスト」が横に並ぶ（{Describe(radios.Item1)}・{Describe(radios.Item2)}）");
         var password = Part<PasswordBox>(dialog, "HostPasswordBox");
+        var generate = Part<Button>(dialog, "GeneratePasswordButton");
         var setButton = Part<Button>(dialog, "SetButton");
         var qrButton = Part<Button>(dialog, "QrButton");
-        var (pr, sr, qr) = (BoundsIn(password, root), BoundsIn(setButton, root), BoundsIn(qrButton, root));
+        var (pr, gr, sr, qr) = (BoundsIn(password, root), BoundsIn(generate, root), BoundsIn(setButton, root), BoundsIn(qrButton, root));
         Check(Below(pr, radios.Item1), "パスワードは「ホスト」「ゲスト」の下");
-        Check(RightOf(sr, pr) && RightOf(qr, sr), $"パスワードの横に「設定」、その横に「QR作成」（{Describe(pr)}・{Describe(sr)}・{Describe(qr)}）");
-        Check(setButton.Content as string == "設定" && qrButton.Content as string == "QR作成", "ボタンの文字が「設定」「QR作成」");
+        Check(RightOf(gr, pr) && Math.Abs(gr.Height - pr.Height) <= 1,
+            $"パスワードの横に、同じ高さの「パスワード自動生成」（{Describe(pr)}・{Describe(gr)}）");
+        Check(Below(sr, pr) && Below(qr, gr) && RightOf(qr, sr),
+            $"パスワードの下に「設定」、その横に「QR作成」（{Describe(sr)}・{Describe(qr)}）");
+        Check(Math.Abs(sr.Left - pr.Left) <= 1 && Math.Abs(qr.Right - gr.Right) <= 1 && Math.Abs(sr.Width - qr.Width) <= 1,
+            "「設定」「QR作成」は同じ幅で、左右の端がパスワードの行とそろう");
+        Check(generate.Content as string == "パスワード自動生成" && setButton.Content as string == "設定" && qrButton.Content as string == "QR作成",
+            "ボタンの文字が「パスワード自動生成」「設定」「QR作成」");
         await Shot(_window, "セッション接続_ホスト");
+        await CheckCentered("セッション接続：パスワード自動生成", generate);
         await CheckCentered("セッション接続：設定", setButton);
         await CheckCentered("セッション接続：QR作成", qrButton);
 
@@ -150,10 +158,29 @@ internal sealed partial class SelfTestRunner
         Press(setButton);
         Check(await WaitUntil(() => Status(dialog).Contains("4 文字以上"), 3000), $"短いパスワードでは受付を始めない（{Status(dialog)}）");
 
-        password.Password = "pass1234";
+        // パスワード自動生成：見間違えにくい文字で 8 文字を作り、ゲストに伝えられるよう文字を見せる。押すたびに変わる
+        Press(generate);
+        Check(await WaitUntil(() => password.Password.Length == SessionPassword.Length, 3000)
+            && password.Password.All(SessionPassword.Characters.Contains), $"「パスワード自動生成」で 8 文字のパスワードを作る（{password.Password}）");
+        var generated = password.Password;
+        Check(password.PasswordRevealMode == PasswordRevealMode.Visible, "作ったパスワードは文字が見える");
+        Check(Status(dialog).StartsWith("パスワードを作りました"), $"作ったことを知らせる（{Status(dialog)}）");
+        await Shot(_window, "セッション接続_パスワード自動生成");
+        Press(generate);
+        Check(await WaitUntil(() => password.Password != generated && password.Password.Length == SessionPassword.Length, 3000),
+            "もう一度押すと、別のパスワードを作る");
         Press(setButton);
         Check(await WaitUntil(() => Status(dialog).StartsWith("接続を待っています"), 5000), $"「設定」で接続を待ち始める（{Status(dialog)}）");
         Check(Status(dialog).Contains("127.0.0.1"), "この PC の IP アドレスを示す（試験ではループバック）");
+
+        // 作ったパスワードを書き換えると、ふだんどおり文字を隠す。「設定」でそのパスワードに変える
+        password.Password = "pass1234";
+        Check(await WaitUntil(() => password.PasswordRevealMode == PasswordRevealMode.Peek, 3000), "パスワードを書き換えると、文字を隠す");
+        Press(setButton);
+        // 状態の文は前と同じなので、変え終えてボタンがまた押せるようになるのを待つ
+        await Settle(200);
+        Check(await WaitUntil(() => setButton.IsEnabled && qrButton.IsEnabled && generate.IsEnabled && Status(dialog).StartsWith("接続を待っています"), 5000),
+            $"待っている間も「設定」でパスワードを変えられる（{Status(dialog)}）");
 
         // QR作成：パスワードの下に QR コードが出て、押すたびに作り直す
         Press(qrButton);
@@ -162,7 +189,7 @@ internal sealed partial class SelfTestRunner
         var first = dialog.TestQrText;
         await Settle(300);
         var qrBounds = BoundsIn(qrFrame, root);
-        Check(Below(qrBounds, pr), $"QR コードはパスワードの下（{Describe(qrBounds)}）");
+        Check(Below(qrBounds, sr) && Below(qrBounds, qr), $"QR コードは「設定」「QR作成」の下（{Describe(qrBounds)}）");
         var shown = await ReadShownQr(Part<Image>(dialog, "QrImage"));
         Check(shown is not null && shown == first, $"画面の QR コードを読み取ると、接続の中身になる（{shown}）");
         var parsed = SessionInvite.TryParse(first, out var oldInvite);
@@ -312,24 +339,40 @@ internal sealed partial class SelfTestRunner
             var guestPanel = Part<FrameworkElement>(dialog, "GuestPanel");
             Check(guestPanel.Visibility == Visibility.Visible && hostPanel.Visibility == Visibility.Collapsed, "「ゲスト」を選ぶと、ゲストの入力だけが出る");
             var root = (UIElement)dialog.Content;
-            var address = Part<TextBox>(dialog, "AddressBox");
+            var picker = Part<ComboBox>(dialog, "CameraPicker");
             var camera = Part<ToggleButton>(dialog, "CameraButton");
+            var address = Part<TextBox>(dialog, "AddressBox");
             var password = Part<PasswordBox>(dialog, "GuestPasswordBox");
             var connect = Part<Button>(dialog, "ConnectButton");
-            var hasCamera = await QrCameraScanner.HasCameraAsync();
-            Check(await WaitUntil(() => camera.Visibility == (hasCamera ? Visibility.Visible : Visibility.Collapsed), 3000),
-                $"カメラがあるときだけ、カメラのボタンを出す（この PC はカメラ{(hasCamera ? "あり" : "なし")}）");
+            var cameras = await QrCameraScanner.FindCamerasAsync();
+            var hasCamera = cameras.Count > 0;
+            var shown = hasCamera ? Visibility.Visible : Visibility.Collapsed;
+            Check(await WaitUntil(() => picker.Visibility == shown && camera.Visibility == shown, 3000),
+                $"カメラがあるときだけ、カメラの選択欄とボタンを出す（この PC のカメラ {cameras.Count} 台）");
+            await Settle(300);
             var (ar, wr, cr) = (BoundsIn(address, root), BoundsIn(password, root), BoundsIn(connect, root));
             if (hasCamera)
             {
-                var camRect = BoundsIn(camera, root);
-                Check(RightOf(camRect, ar) && Math.Abs(camRect.Height - ar.Height) <= 1,
-                    $"IP アドレスの横に、同じ高さのカメラのボタン（{Describe(ar)}・{Describe(camRect)}）");
+                var names = cameras.Select(c => c.Name).ToList();
+                Check(picker.Items.Count == cameras.Count && picker.Items.OfType<string>().SequenceEqual(names) && picker.SelectedIndex == 0,
+                    $"選択欄にこの PC のカメラが並び、1 台目を選んでいる（{string.Join("・", names)}）");
+                var (kr, camRect) = (BoundsIn(picker, root), BoundsIn(camera, root));
+                Check(Below(ar, kr), $"カメラの選択欄は IP アドレスの上（{Describe(kr)}・{Describe(ar)}）");
+                Check(RightOf(camRect, kr) && Math.Abs(camRect.Height - kr.Height) <= 1,
+                    $"選択欄の横に、同じ高さのカメラのボタン（{Describe(kr)}・{Describe(camRect)}）");
+                Check(Math.Abs(kr.Left - ar.Left) <= 1 && Math.Abs(camRect.Right - ar.Right) <= 1,
+                    "選択欄とカメラのボタンの左右の端が、IP アドレスの欄とそろう");
             }
-            Check(Below(wr, ar) && RightOf(cr, wr), $"IP アドレスの下にパスワード、その横に「接続」（{Describe(ar)}・{Describe(wr)}・{Describe(cr)}）");
+            Check(Below(wr, ar) && RightOf(cr, wr) && Math.Abs(cr.Right - ar.Right) <= 1,
+                $"IP アドレスの下にパスワード、その横に「接続」（{Describe(ar)}・{Describe(wr)}・{Describe(cr)}）");
             Check(connect.Content as string == "接続", "ボタンの文字が「接続」");
             await Shot(_window, "セッション接続_ゲスト");
             await CheckCentered("セッション接続：接続", connect);
+            if (hasCamera)
+            {
+                await CheckComboCentered("セッション接続：カメラの選択", picker);
+                await CheckCentered("セッション接続：カメラ", camera);
+            }
 
             // 入れ方の誤りを知らせる
             Press(connect);

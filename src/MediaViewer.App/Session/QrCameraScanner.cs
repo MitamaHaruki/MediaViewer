@@ -14,7 +14,16 @@ using Windows.Media.MediaProperties;
 namespace MediaViewer.App.Session;
 
 /// <summary>
-/// カメラの映像を画面に出しながら、映像の中の QR コードを探す（仕様決定事項 D30）。
+/// 色の映像を出せるカメラ 1 台（仕様決定事項 D31：カメラの選択欄に並べる）。
+/// </summary>
+/// <param name="Name">選択欄に出す名前（同じ名前が並ぶときは「（2）」などを付ける）。</param>
+/// <param name="GroupId">映像の出どころのまとまり（MediaFrameSourceGroup）の ID。</param>
+/// <param name="SourceId">そのまとまりの中の、色の映像の出どころの ID。</param>
+/// <param name="Front">前面（画面側）のカメラか。映像を鏡のように左右反転して見せる。</param>
+internal sealed record CameraDevice(string Name, string GroupId, string SourceId, bool Front);
+
+/// <summary>
+/// カメラの映像を画面に出しながら、映像の中の QR コードを探す（仕様決定事項 D30・D31）。
 /// 映像は 1 枚ずつ受け取り、前の 1 枚を処理している間に来たものは捨てる（遅れをためない）。
 /// 読み取りは作業スレッドで行い、見つけた文字は画面のスレッドで知らせる。カメラはこの部品を捨てると止まる。
 /// </summary>
@@ -43,27 +52,52 @@ internal sealed class QrCameraScanner : IAsyncDisposable
         _onText = onText;
     }
 
-    /// <summary>この PC にカメラがあるか。</summary>
-    public static async Task<bool> HasCameraAsync()
+    /// <summary>
+    /// この PC の、色の映像（プレビューか録画）を出せるカメラの一覧（Windows が返す順）。
+    /// 同じカメラが複数のまとまりに出てくることがあるので、カメラ（機器）ごとに 1 つにし、プレビューの映像を優先する。
+    /// 赤外線だけのカメラ（顔認証用など）は入れない。探せなければ空。
+    /// </summary>
+    public static async Task<IReadOnlyList<CameraDevice>> FindCamerasAsync()
     {
         try
         {
-            return (await DeviceInformation.FindAllAsync(DeviceClass.VideoCapture)).Count > 0;
+            var groups = await MediaFrameSourceGroup.FindAllAsync();
+            var picked = groups
+                .SelectMany(g => g.SourceInfos.Select(i => (Group: g, Info: i)))
+                .Where(c => IsColorVideo(c.Info))
+                .GroupBy(c => c.Info.DeviceInformation?.Id ?? c.Group.Id)
+                .Select(same => same.OrderBy(c => c.Info.MediaStreamType == MediaStreamType.VideoPreview ? 0 : 1).First())
+                .ToList();
+            var names = picked.Select(c => c.Info.DeviceInformation?.Name is { Length: > 0 } name ? name : c.Group.DisplayName).ToList();
+            var result = new List<CameraDevice>(picked.Count);
+            for (var i = 0; i < picked.Count; i++)
+            {
+                // 同じ名前のカメラが 2 台以上あれば、2 台目から番号を付けて見分けられるようにする
+                var sameBefore = names.Take(i).Count(n => n == names[i]);
+                var name = sameBefore == 0 ? names[i] : $"{names[i]}（{sameBefore + 1}）";
+                var front = picked[i].Info.DeviceInformation?.EnclosureLocation?.Panel == Windows.Devices.Enumeration.Panel.Front;
+                result.Add(new CameraDevice(name, picked[i].Group.Id, picked[i].Info.Id, front));
+            }
+            return result;
         }
         catch (Exception e)
         {
             AppLog.Warn("セッション：カメラを探せませんでした。", e);
-            return false;
+            return [];
         }
     }
 
-    /// <summary>カメラを始める。使う許可がなければ <see cref="UnauthorizedAccessException"/>。</summary>
-    public static async Task<QrCameraScanner> StartAsync(DispatcherQueue dispatcher, Image preview, Action<string> onText)
+    private static bool IsColorVideo(MediaFrameSourceInfo info) =>
+        info.SourceKind == MediaFrameSourceKind.Color
+        && info.MediaStreamType is MediaStreamType.VideoPreview or MediaStreamType.VideoRecord;
+
+    /// <summary>選んだカメラを始める。使う許可がなければ <see cref="UnauthorizedAccessException"/>。</summary>
+    public static async Task<QrCameraScanner> StartAsync(DispatcherQueue dispatcher, Image preview, CameraDevice camera, Action<string> onText)
     {
         var scanner = new QrCameraScanner(dispatcher, preview, onText);
         try
         {
-            await scanner.InitializeAsync();
+            await scanner.InitializeAsync(camera);
             return scanner;
         }
         catch
@@ -73,34 +107,28 @@ internal sealed class QrCameraScanner : IAsyncDisposable
         }
     }
 
-    private async Task InitializeAsync()
+    private async Task InitializeAsync(CameraDevice camera)
     {
-        // 色の映像（プレビューか録画）を出せるカメラを選ぶ。前面のカメラなら、映像を鏡のように左右反転して見せる
-        var groups = await MediaFrameSourceGroup.FindAllAsync();
-        var choice = groups
-            .SelectMany(g => g.SourceInfos.Select(i => (Group: g, Info: i)))
-            .Where(c => c.Info.SourceKind == MediaFrameSourceKind.Color
-                && c.Info.MediaStreamType is Windows.Media.Capture.MediaStreamType.VideoPreview or Windows.Media.Capture.MediaStreamType.VideoRecord)
-            .OrderBy(c => c.Info.MediaStreamType == Windows.Media.Capture.MediaStreamType.VideoPreview ? 0 : 1)
-            .FirstOrDefault();
-        if (choice.Group is null) throw new InvalidOperationException("色の映像を出せるカメラがありません。");
-        var front = choice.Info.DeviceInformation?.EnclosureLocation?.Panel == Windows.Devices.Enumeration.Panel.Front;
+        // 一覧を作った後に外されたカメラは、ここで見つからない
+        var group = await MediaFrameSourceGroup.FromIdAsync(camera.GroupId)
+            ?? throw new InvalidOperationException($"カメラ（{camera.Name}）が見つかりません。");
 
         _capture = new MediaCapture();
         var exclusive = true;
         try
         {
-            await _capture.InitializeAsync(Settings(choice.Group, MediaCaptureSharingMode.ExclusiveControl));
+            await _capture.InitializeAsync(Settings(group, MediaCaptureSharingMode.ExclusiveControl));
         }
         catch (Exception e) when (e is not UnauthorizedAccessException)
         {
             // ほかのアプリが使っているなどで自由に使えなければ、見るだけで使う（映像の大きさは選べない）
             _capture.Dispose();
             _capture = new MediaCapture();
-            await _capture.InitializeAsync(Settings(choice.Group, MediaCaptureSharingMode.SharedReadOnly));
+            await _capture.InitializeAsync(Settings(group, MediaCaptureSharingMode.SharedReadOnly));
             exclusive = false;
         }
-        var source = _capture.FrameSources[choice.Info.Id];
+        if (!_capture.FrameSources.TryGetValue(camera.SourceId, out var source))
+            throw new InvalidOperationException($"カメラ（{camera.Name}）の映像の出どころが見つかりません。");
         if (exclusive)
         {
             var format = source.SupportedFormats
@@ -125,12 +153,12 @@ internal sealed class QrCameraScanner : IAsyncDisposable
         _reader.FrameArrived += OnFrameArrived;
 
         _preview.Source = _previewSource;
-        _preview.RenderTransform = front ? new ScaleTransform { ScaleX = -1 } : null;
+        _preview.RenderTransform = camera.Front ? new ScaleTransform { ScaleX = -1 } : null;
 
         var status = await _reader.StartAsync();
         if (status != MediaFrameReaderStartStatus.Success)
             throw new InvalidOperationException($"カメラの映像を受け取れませんでした（{status}）。");
-        AppLog.Info("セッション：カメラで QR コードを探し始めました。");
+        AppLog.Info($"セッション：カメラ（{camera.Name}）で QR コードを探し始めました。");
     }
 
     private static MediaCaptureInitializationSettings Settings(MediaFrameSourceGroup group, MediaCaptureSharingMode mode) => new()

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- セッション接続の画面（仕様決定事項 D30）。ホストかゲストかを選び、ゲストはアドレスとパスワード（またはカメラで QR コード）で、
-     ホストはパスワードを決めて受付を始め、QR コードを出す。つながったら自動で閉じる -->
+<!-- セッション接続の画面（仕様決定事項 D30・D31）。ホストかゲストかを選び、ゲストはアドレスとパスワード（またはカメラで QR コード）で、
+     ホストはパスワードを決めて（自動生成もできる）受付を始め、QR コードを出す。つながったら自動で閉じる -->
 <ContentDialog
     x:Class="MediaViewer.App.SessionConnectDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -26,44 +26,63 @@
                          Checked="OnRoleChecked" />
         </StackPanel>
 
-        <!-- ホスト：パスワード、その横に「設定」「QR作成」。QR コードはパスワードの下に出す -->
-        <Grid x:Name="HostPanel" RowSpacing="12" ColumnSpacing="8">
+        <!-- ホスト：パスワード、その横に「パスワード自動生成」。その下に「設定」「QR作成」。QR コードはその下に出す（仕様決定事項 D31）。
+             行の間は、隠れている行の分の隙間が残らないよう、行の間隔ではなく各部品の余白で空ける -->
+        <Grid x:Name="HostPanel" ColumnSpacing="8">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <PasswordBox x:Name="HostPasswordBox"
                          PlaceholderText="パスワード（4 文字以上）"
-                         AutomationProperties.Name="ホストのパスワード" />
-            <Button x:Name="SetButton"
+                         AutomationProperties.Name="ホストのパスワード"
+                         PasswordChanged="OnHostPasswordChanged" />
+            <Button x:Name="GeneratePasswordButton"
                     Grid.Column="1"
-                    Content="設定"
-                    AutomationProperties.Name="設定"
-                    ToolTipService.ToolTip="このパスワードで、ゲストからの接続を待ち始めます"
-                    Click="OnSetClick" />
-            <Button x:Name="QrButton"
-                    Grid.Column="2"
-                    Content="QR作成"
-                    AutomationProperties.Name="QR作成"
-                    ToolTipService.ToolTip="ゲストのカメラで読み取る、接続用の QR コードを作ります（押すたびに作り直します）"
-                    Click="OnQrClick" />
+                    VerticalAlignment="Stretch"
+                    Content="パスワード自動生成"
+                    AutomationProperties.Name="パスワード自動生成"
+                    ToolTipService.ToolTip="見間違えにくい文字で 8 文字のパスワードを作り、見えるように表示します"
+                    Click="OnGeneratePasswordClick" />
+            <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,12,0,0" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="SetButton"
+                        HorizontalAlignment="Stretch"
+                        Content="設定"
+                        AutomationProperties.Name="設定"
+                        ToolTipService.ToolTip="このパスワードで、ゲストからの接続を待ち始めます"
+                        Click="OnSetClick" />
+                <Button x:Name="QrButton"
+                        Grid.Column="1"
+                        HorizontalAlignment="Stretch"
+                        Content="QR作成"
+                        AutomationProperties.Name="QR作成"
+                        ToolTipService.ToolTip="ゲストのカメラで読み取る、接続用の QR コードを作ります（押すたびに作り直します）"
+                        Click="OnQrClick" />
+            </Grid>
             <Border x:Name="QrFrame"
-                    Grid.Row="1"
-                    Grid.ColumnSpan="3"
+                    Grid.Row="2"
+                    Grid.ColumnSpan="2"
+                    Margin="0,12,0,0"
                     HorizontalAlignment="Center"
                     Visibility="Collapsed">
                 <Image x:Name="QrImage" Stretch="Fill" AutomationProperties.Name="接続用の QR コード" />
             </Border>
         </Grid>
 
-        <!-- ゲスト：IP アドレス、その横にカメラ（カメラがあるときだけ）。その下にパスワード、その横に「接続」 -->
-        <Grid x:Name="GuestPanel" RowSpacing="12" ColumnSpacing="8" Visibility="Collapsed">
+        <!-- ゲスト：カメラの選択、その横にカメラのボタン（どちらもカメラがあるときだけ）。その下に IP アドレス。
+             その下にパスワード、その横に「接続」（仕様決定事項 D31） -->
+        <Grid x:Name="GuestPanel" ColumnSpacing="8" Visibility="Collapsed">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -72,35 +91,48 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBox x:Name="AddressBox"
-                     PlaceholderText="IP アドレス（例：192.168.1.10）"
-                     InputScope="Url"
-                     AutomationProperties.Name="ホストの IP アドレス" />
+            <ComboBox x:Name="CameraPicker"
+                      HorizontalAlignment="Stretch"
+                      Margin="0,0,0,12"
+                      PlaceholderText="カメラ"
+                      Visibility="Collapsed"
+                      AutomationProperties.Name="カメラの選択"
+                      ToolTipService.ToolTip="QR コードの読み取りに使うカメラ"
+                      SelectionChanged="OnCameraPickerChanged" />
             <ToggleButton x:Name="CameraButton"
                           Grid.Column="1"
-                          HorizontalAlignment="Left"
+                          Margin="0,0,0,12"
+                          HorizontalAlignment="Stretch"
                           VerticalAlignment="Stretch"
                           Visibility="Collapsed"
                           AutomationProperties.Name="カメラ"
-                          ToolTipService.ToolTip="カメラでホストの QR コードを読み取って接続します"
+                          ToolTipService.ToolTip="選んだカメラでホストの QR コードを読み取って接続します"
                           Click="OnCameraClick">
                 <FontIcon Glyph="&#xE722;" FontSize="16" />
             </ToggleButton>
+            <TextBox x:Name="AddressBox"
+                     Grid.Row="1"
+                     Grid.ColumnSpan="2"
+                     Margin="0,0,0,12"
+                     PlaceholderText="IP アドレス（例：192.168.1.10）"
+                     InputScope="Url"
+                     AutomationProperties.Name="ホストの IP アドレス" />
             <PasswordBox x:Name="GuestPasswordBox"
-                         Grid.Row="1"
+                         Grid.Row="2"
                          PlaceholderText="パスワード"
                          AutomationProperties.Name="ゲストのパスワード"
                          KeyDown="OnGuestPasswordKeyDown" />
             <Button x:Name="ConnectButton"
-                    Grid.Row="1"
+                    Grid.Row="2"
                     Grid.Column="1"
                     Content="接続"
                     AutomationProperties.Name="接続"
                     Click="OnConnectClick" />
             <!-- カメラの映像（QR コードを探している間） -->
             <Border x:Name="CameraFrame"
-                    Grid.Row="2"
+                    Grid.Row="3"
                     Grid.ColumnSpan="2"
+                    Margin="0,12,0,0"
                     Height="225"
                     Background="Black"
                     CornerRadius="4"
