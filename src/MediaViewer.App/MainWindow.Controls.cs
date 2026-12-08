@@ -78,7 +78,17 @@ public sealed partial class MainWindow
         {
             _conversionWindow.SetInput(_currentPath);
         }
-        _conversionWindow.Activate();
+        if (SelfTestMode)
+        {
+            // 自己試験では、利用者の作業の邪魔をしないよう、試験の窓と同じ画面に、前面に出さずに表示する
+            var position = AppWindow.Position;
+            _conversionWindow.AppWindow.Move(new Windows.Graphics.PointInt32(position.X + 60, position.Y + 60));
+            _conversionWindow.AppWindow.Show(activateWindow: false);
+        }
+        else
+        {
+            _conversionWindow.Activate();
+        }
     }
 
     // ---- 表示 ----

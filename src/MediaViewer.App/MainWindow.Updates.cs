@@ -24,7 +24,8 @@ public sealed partial class MainWindow
 
     private void InitializeUpdates()
     {
-        _updates = AppUpdateService.TryCreate(_settingsStore);
+        // 自己試験では更新を扱わない（通信や更新のフォルダに触れない）
+        _updates = SelfTestMode ? null : AppUpdateService.TryCreate(_settingsStore);
         MenuCheckUpdates.IsEnabled = _updates is not null;
         MenuUpdateSettings.IsEnabled = _updates is not null;
         AppWindow.Closing += OnAppWindowClosing;

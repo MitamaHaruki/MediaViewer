@@ -126,6 +126,16 @@ dotnet test tests/MediaViewer.Tests/MediaViewer.Tests.csproj
 ./tools/run-test-app.ps1 -Exe artifacts/publish/MediaViewer.exe -HealthCheck
 ```
 
+画面の操作の試験は、クリックやキー操作をしなくても、アプリ自身にさせられます（自己試験、`--self-test`）。トリミングと変換の画面を、本物のウィンドウの上で順に操作して確かめ、結果（`self-test.txt`）・画面の写真・部品の中身が真ん中にあるかを測った画像を出力先に残します。ウィンドウは前面に出さず、右上の画面（`-Monitor` で変えられます）に出ます。ふだんの設定・クリップボードには触れません。
+
+```powershell
+./tools/run-test-app.ps1 -SelfTest
+```
+
+```powershell
+./tools/run-test-app.ps1 -SelfTest -Only crop -Output artifacts/self-test
+```
+
 配布用の発行（アプリ本体は自己完結・トリミング・ReadyToRun、更新プログラムは Native AOT。同梱する FFmpeg のフォルダを指定）：
 
 ```powershell

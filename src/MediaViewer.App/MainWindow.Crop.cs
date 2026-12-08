@@ -238,19 +238,28 @@ public sealed partial class MainWindow
         }
         if (mouse && !point.Properties.IsLeftButtonPressed) return; // 右クリックはメニュー
 
-        var screen = CropToScreen(_crop);
-        var edges = HitCropEdges(screen, point.Position, mouse ? CropGrabMouse : CropGrabTouch);
-        _cropOrigin = _crop;
-        _cropStartScreen = _cropLastScreen = point.Position;
-        _cropStartContent = ScreenToContent(point.Position);
-        _cropEdges = edges;
-        _cropDrag = edges != CropEdges.None ? CropDragMode.Resize
-            : screen.Contains(point.Position) && !CropCoversWholeImage() ? CropDragMode.Move
-            : CropDragMode.New;
+        BeginCropDrag(point.Position, mouse ? CropGrabMouse : CropGrabTouch);
         if (CropLayer.CapturePointer(e.Pointer)) _cropPointer = e.Pointer.PointerId;
         else _cropDrag = CropDragMode.None;
         Trace($"crop drag {_cropDrag} edges={_cropEdges} start={_cropStartContent}");
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// 位置 p（層の座標）でドラッグを始める。つまみ・枠の線の近くなら大きさを変え、範囲の中なら動かし、
+    /// それ以外は新しく範囲を描く。grab は、つまみ・枠の線をつかめる距離。
+    /// </summary>
+    private void BeginCropDrag(Point p, double grab)
+    {
+        var screen = CropToScreen(_crop);
+        var edges = HitCropEdges(screen, p, grab);
+        _cropOrigin = _crop;
+        _cropStartScreen = _cropLastScreen = p;
+        _cropStartContent = ScreenToContent(p);
+        _cropEdges = edges;
+        _cropDrag = edges != CropEdges.None ? CropDragMode.Resize
+            : screen.Contains(p) && !CropCoversWholeImage() ? CropDragMode.Move
+            : CropDragMode.New;
     }
 
     private void OnCropPointerMoved(object sender, PointerRoutedEventArgs e)
@@ -270,8 +279,14 @@ public sealed partial class MainWindow
             e.Handled = true;
             return;
         }
+        if (MoveCropDrag(p, e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))) e.Handled = true;
+    }
+
+    /// <summary>ドラッグ中に位置 p（層の座標）へ動いた。範囲を変えたら true。</summary>
+    private bool MoveCropDrag(Point p, bool shift)
+    {
         _cropLastScreen = p;
-        if (ApplyCropDrag(p, e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))) e.Handled = true;
+        return ApplyCropDrag(p, shift);
     }
 
     /// <summary>
@@ -316,9 +331,14 @@ public sealed partial class MainWindow
         Trace($"crop released {e.GetCurrentPoint(CropLayer).Position} crop={_crop}");
         if (_cropPointer != e.Pointer.PointerId) return;
         CropLayer.ReleasePointerCapture(e.Pointer);
+        EndCropDrag();
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse) UpdateCropCursor(e.GetCurrentPoint(CropLayer).Position);
+    }
+
+    private void EndCropDrag()
+    {
         _cropPointer = null;
         _cropDrag = CropDragMode.None;
-        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse) UpdateCropCursor(e.GetCurrentPoint(CropLayer).Position);
     }
 
     /// <summary>マウスの下にあるもの（つまみ・枠の内側・外側）に合わせてマウスの形を変える。</summary>
@@ -450,30 +470,7 @@ public sealed partial class MainWindow
     {
         if (!_cropping || _cropBusy || _currentPath is not { } path) return;
         var rect = CropPixels();
-        var source = ConversionFormats.FromPath(path);
-        string? output;
-        try
-        {
-            var picker = new FileSavePicker(AppWindow.Id)
-            {
-                SuggestedFileName = Path.GetFileNameWithoutExtension(path) + "_トリミング",
-                SuggestedFolder = Path.GetDirectoryName(path) ?? "",
-                ShowOverwritePrompt = true,
-            };
-            // 元と同じ形式（書けるなら）を最初に、ほかの画像の形式を続ける
-            var formats = new List<ConversionFormat>();
-            if (source is { } s && IsCropWritable(s)) formats.Add(s);
-            formats.AddRange(CropFormats.Where(f => !formats.Contains(f) && IsCropWritable(f)));
-            foreach (var f in formats) picker.FileTypeChoices.Add(f.DisplayName(), CropExtensions(f));
-            picker.DefaultFileExtension = formats[0].Extension();
-            var result = await picker.PickSaveFileAsync();
-            output = result?.Path;
-        }
-        catch (Exception ex)
-        {
-            ShowMessage($"保存先を選べませんでした：{ex.Message}", InfoBarSeverity.Warning);
-            return;
-        }
+        var output = await PickCropOutputAsync(path);
         if (string.IsNullOrEmpty(output) || !_cropping || path != _currentPath) return;
         var target = ConversionFormats.FromPath(output);
         if (target is not { } format || !IsCropWritable(format))
@@ -489,6 +486,36 @@ public sealed partial class MainWindow
             return;
         }
         await SaveCropAsync(path, rect, output, format, replace);
+    }
+
+    /// <summary>保存先を選ぶ画面を出し、選んだファイルの場所を返す（やめたら null）。</summary>
+    private async Task<string?> PickCropOutputAsync(string path)
+    {
+        // 自己試験では、保存の画面（アプリの外の Windows の画面）を出さずに、決めた場所へ保存する
+        if (TakeSelfTestSavePath() is { } testPath) return testPath;
+        try
+        {
+            var picker = new FileSavePicker(AppWindow.Id)
+            {
+                SuggestedFileName = Path.GetFileNameWithoutExtension(path) + "_トリミング",
+                SuggestedFolder = Path.GetDirectoryName(path) ?? "",
+                ShowOverwritePrompt = true,
+            };
+            // 元と同じ形式（書けるなら）を最初に、ほかの画像の形式を続ける
+            var source = ConversionFormats.FromPath(path);
+            var formats = new List<ConversionFormat>();
+            if (source is { } s && IsCropWritable(s)) formats.Add(s);
+            formats.AddRange(CropFormats.Where(f => !formats.Contains(f) && IsCropWritable(f)));
+            foreach (var f in formats) picker.FileTypeChoices.Add(f.DisplayName(), CropExtensions(f));
+            picker.DefaultFileExtension = formats[0].Extension();
+            var result = await picker.PickSaveFileAsync();
+            return result?.Path;
+        }
+        catch (Exception ex)
+        {
+            ShowMessage($"保存先を選べませんでした：{ex.Message}", InfoBarSeverity.Warning);
+            return null;
+        }
     }
 
     private async void OnCropSaveClick(object sender, RoutedEventArgs e)

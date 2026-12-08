@@ -1,3 +1,4 @@
+using MediaViewer.App.SelfTest;
 using MediaViewer.App.Services;
 using MediaViewer.Core.Diagnostics;
 using MediaViewer.Core.Settings;
@@ -27,9 +28,15 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        if (Environment.GetCommandLineArgs().Skip(1).Contains(HealthCheck.Argument))
+        var arguments = Environment.GetCommandLineArgs().Skip(1).ToList();
+        if (arguments.Contains(HealthCheck.Argument))
         {
             Environment.Exit(HealthCheck.Run());
+            return;
+        }
+        if (SelfTestOptions.IsRequested(arguments))
+        {
+            _ = RunSelfTestAsync(arguments);
             return;
         }
 
@@ -53,6 +60,31 @@ public partial class App : Application
             _window.OpenFromStartup(Path.GetFullPath(path));
         }
     }
+
+    /// <summary>自己試験（--self-test）を行い、結果の終了コードでアプリを終える（仕様決定事項 D29）。</summary>
+    private static async Task RunSelfTestAsync(IReadOnlyList<string> arguments)
+    {
+        int code;
+        try
+        {
+            if (SelfTestOptions.Parse(arguments, out var error) is { } options)
+            {
+                code = await SelfTestRunner.RunAsync(options);
+            }
+            else
+            {
+                AppLog.Error($"自己試験を始められません：{error}");
+                code = 2;
+            }
+        }
+        catch (Exception e)
+        {
+            AppLog.Error("自己試験に失敗しました", e);
+            code = 1;
+        }
+        Environment.Exit(code);
+    }
+
 #if DEBUG
     private static async Task RunLeakProbeAsync(string mode)
     {
