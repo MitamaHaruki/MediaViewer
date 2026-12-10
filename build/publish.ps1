@@ -35,6 +35,7 @@ if ($LASTEXITCODE -ne 0) { throw 'アプリの発行に失敗しました。' }
 # Native AOT がリンカーを探すときに通る Visual Studio の VsDevCmd.bat は、vswhere.exe のフォルダへ移ってから
 # 名前だけで呼ぶ。今のフォルダのプログラムを探さない設定（NoDefaultCurrentDirectoryInExePath）の環境では
 # 見つからずに失敗するので、この発行の間だけ vswhere.exe のフォルダを PATH に加える。
+# 発行は一時フォルダに行う。途中で失敗しても一時フォルダを残さないよう、片付けは finally で行う。
 $updaterOut = Join-Path ([IO.Path]::GetTempPath()) ("MediaViewer-Updater-" + [guid]::NewGuid().ToString('N'))
 $savedPath = $env:PATH
 $vsInstaller = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
@@ -43,12 +44,12 @@ try {
     dotnet publish (Join-Path $root 'src/MediaViewer.Updater/MediaViewer.Updater.csproj') -c Release `
         -p:Version=$Version -p:DebugType=none -o $updaterOut
     if ($LASTEXITCODE -ne 0) { throw '更新プログラムの発行に失敗しました。' }
+    Copy-Item (Join-Path $updaterOut 'MediaViewer.Updater.exe') $Output
 }
 finally {
     $env:PATH = $savedPath
+    if (Test-Path -LiteralPath $updaterOut) { Remove-Item -LiteralPath $updaterOut -Recurse -Force -ErrorAction SilentlyContinue }
 }
-Copy-Item (Join-Path $updaterOut 'MediaViewer.Updater.exe') $Output
-Remove-Item $updaterOut -Recurse -Force
 
 # 変換用の FFmpeg
 Copy-Item $FfmpegDir (Join-Path $Output 'ffmpeg') -Recurse
